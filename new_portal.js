@@ -1,6 +1,12 @@
 var PORTAL_API_BASE = window.NSD_API.PORTAL_API_BASE
 var PAYMENT_API_BASE = window.NSD_API.PAYMENT_API_BASE
 
+// Form status icons. Data, not layout: swapped onto the cloned row image.
+var FORM_ICON_COMPLETE =
+  "https://uploads-ssl.webflow.com/6271a4bf060d543533060f47/639c495f35742c15354b2e0d_circle-check-regular.png"
+var FORM_ICON_INCOMPLETE =
+  "https://uploads-ssl.webflow.com/6271a4bf060d543533060f47/639c495fdc487955887ade5b_circle-regular.png"
+
 /**
  * NSD Portal - Staging
  * Fetches and renders portal data from getPortalDetails API
@@ -18,6 +24,7 @@ class NSDPortal {
     this.classPortalData = null
     this.classStudents = []
     this.userName = config.userName
+    this.tpl = {}
 
     // Log IDs to verify correct member is used
     //console.log('NSDPortal init - memberId:', config.memberId, 'webflowMemberId:', config.webflowMemberId, 'resolvedId:', this.webflowMemberId);
@@ -26,7 +33,81 @@ class NSDPortal {
   }
 
   async init() {
+    this.cacheTemplates()
     await this.loadPortalData()
+  }
+
+  /**
+   * Snapshot the Webflow-authored markup inside #nsdPortal before rendering
+   * clears it. Each entry is a detached deep clone used as a template, so
+   * rendering clones and fills rather than building markup. A template that is
+   * missing disables its own section instead of failing the whole render.
+   */
+  cacheTemplates() {
+    const root = document.getElementById("nsdPortal")
+    if (!root) {
+      console.warn("Portal container not found; no templates cached")
+      return
+    }
+
+    const grab = (parent, selector) => {
+      const node = parent ? parent.querySelector(selector) : null
+      return node ? node.cloneNode(true) : null
+    }
+
+    const tabsShell = root.querySelector(".portal-tab.w-tabs")
+    const campInfo = root.querySelector(".camp-info-wrapper")
+    const formsGroup = this.findFormsGroup(campInfo)
+
+    this.tpl = {
+      tabsShell: tabsShell ? tabsShell.cloneNode(true) : null,
+      studentTabLink: grab(tabsShell, ".student-program-info-link"),
+      studentTabPane: grab(tabsShell, ".portal-tab-content > .w-tab-pane"),
+      pinkTag: grab(tabsShell, ".student-program-pink-tag"),
+      blueTag: grab(tabsShell, ".student-program-blue-tag"),
+      campInfo: campInfo ? campInfo.cloneNode(true) : null,
+      formsGroup: formsGroup ? formsGroup.cloneNode(true) : null,
+      formRow: grab(campInfo, ".registration-info-grid"),
+      resourceLink: grab(campInfo, ".resources-link-block"),
+      pastProgramCard: grab(campInfo, ".past-program-div"),
+      pastProgramRow: grab(campInfo, ".past-program-flex-wrapper"),
+    }
+
+    const missing = Object.keys(this.tpl).filter((key) => !this.tpl[key])
+    if (missing.length) {
+      console.warn("Missing Webflow templates:", missing.join(", "))
+    }
+  }
+
+  // Deep clone of a cached template, or null when it was never found
+  cloneTemplate(name) {
+    const template = this.tpl ? this.tpl[name] : null
+    return template ? template.cloneNode(true) : null
+  }
+
+  /**
+   * The forms group has no class of its own in Webflow (invoices use
+   * .invoice-wrapper). Prefer .forms-wrapper once it is added, otherwise fall
+   * back to the group whose title sits outside the invoice wrapper.
+   */
+  findFormsGroup(campInfo) {
+    if (!campInfo) return null
+
+    const explicit = campInfo.querySelector(".forms-wrapper")
+    if (explicit) return explicit
+
+    const titles = [...campInfo.querySelectorAll(".registration-info-title")]
+    const formsTitle = titles.find(
+      (title) => !title.closest(".invoice-wrapper"),
+    )
+    return formsTitle ? formsTitle.parentElement : null
+  }
+
+  // Key shared by sessions, forms and invoices
+  getPaymentId(session) {
+    return (
+      session.studentDetail?.uniqueIdentification || session.paymentId || ""
+    )
   }
 
   // Fetch data from protected API (Memberstack Bearer token via NSDAuth)
@@ -701,12 +782,13 @@ class NSDPortal {
       return
     }
 
-    // Clear existing content
-    container.innerHTML = ""
+    // Remove only what this renderer owns, so Webflow siblings survive
+    container
+      .querySelectorAll(".portal-tab.w-tabs, .no-data-message")
+      .forEach((el) => el.remove())
 
     if (this.allSessions.length === 0) {
-      container.innerHTML =
-        '<div class="no-data-message">No programs found</div>'
+      container.appendChild(this.createEmptyState("No programs found"))
       return
     }
 
@@ -717,17 +799,24 @@ class NSDPortal {
     const students = Object.keys(studentsMap)
 
     if (students.length === 0) {
-      container.innerHTML =
-        '<div class="no-data-message">No students found</div>'
+      container.appendChild(this.createEmptyState("No students found"))
       return
     }
 
     // Create student tabs structure
     const tabsContainer = this.createStudentTabsContainer(studentsMap, students)
-    container.appendChild(tabsContainer)
+    if (tabsContainer) container.appendChild(tabsContainer)
 
     // Initialize Webflow tabs and add event listeners
     this.initializeWebflowTabs()
+  }
+
+  // DEFERRED: .no-data-message has no Webflow template yet
+  createEmptyState(message) {
+    const el = document.createElement("div")
+    el.className = "no-data-message"
+    el.textContent = message
+    return el
   }
 
   // Group sessions by student
@@ -840,22 +929,6 @@ class NSDPortal {
     }, 200)
   }
 
-  // Handle tab change event (legacy - for backward compatibility)
-  onTabChange(tabIndex) {
-    if (tabIndex >= 0 && tabIndex < this.allSessions.length) {
-      const session = this.allSessions[tabIndex]
-      console.log("Tab changed to:", session.programDetail?.programName)
-
-      // Update the active tab pane content if needed
-      this.updateTabContent(tabIndex)
-
-      // Re-initialize lightbox for the active tab
-      setTimeout(() => {
-        this.initiateLightbox()
-      }, 150)
-    }
-  }
-
   // Initialize nested program tabs for a specific student
   initializeNestedProgramTabs(studentIndex) {
     // Find the student tab pane
@@ -891,102 +964,56 @@ class NSDPortal {
     }
   }
 
-  // Update tab content dynamically
-  updateTabContent(tabIndex) {
-    const session = this.allSessions[tabIndex]
-    const tabPane = document.querySelector(`#w-tabs-0-data-w-pane-${tabIndex}`)
-
-    if (!tabPane || !session) {
-      return
-    }
-
-    // Re-render the entire tab pane content to ensure it's up to date
-    this.renderTabPaneContent(tabPane, session, tabIndex)
-
-    // Get invoice data for this session
-    const paymentId =
-      session.studentDetail?.uniqueIdentification || session.paymentId
-    const sessionInvoices = this.invoiceData.find(
-      (i) => i.paymentId === paymentId,
-    )
-
-    // Update invoice containers if they exist
-    if (sessionInvoices && sessionInvoices.invoiceList) {
-      const invoiceContainer = document.getElementById(`invoice_${paymentId}`)
-      const duringInvoiceContainer = document.getElementById(
-        `during_invoice_${paymentId}`,
-      )
-
-      if (invoiceContainer) {
-        this.updateInvoiceList(
-          invoiceContainer,
-          sessionInvoices.invoiceList,
-          paymentId,
-        )
-      }
-
-      if (duringInvoiceContainer) {
-        this.updateInvoiceList(
-          duringInvoiceContainer,
-          sessionInvoices.invoiceList,
-          paymentId,
-        )
-      }
-    }
-  }
-
-  // Create student tabs container with nested program tabs
+  // Clone the Webflow tab shell and fill it with one tab per student
   createStudentTabsContainer(studentsMap, students) {
-    const tabsDiv = document.createElement("div")
-    tabsDiv.className = "portal-tab w-tabs"
+    const tabsDiv = this.cloneTemplate("tabsShell")
+    if (!tabsDiv) {
+      console.warn("Student tabs template missing; cannot render portal")
+      return null
+    }
+
+    const tabMenu = tabsDiv.querySelector(".w-tab-menu")
+    const tabContent = tabsDiv.querySelector(".w-tab-content")
+    if (!tabMenu || !tabContent) {
+      console.warn("Tab menu/content not found inside the tabs template")
+      return null
+    }
+
+    tabMenu.innerHTML = ""
+    tabContent.innerHTML = ""
     tabsDiv.setAttribute("data-current", "Tab 1")
-    tabsDiv.setAttribute("data-easing", "ease")
-    tabsDiv.setAttribute("data-duration-in", "300")
-    tabsDiv.setAttribute("data-duration-out", "100")
 
-    const tabMenu = document.createElement("div")
-    tabMenu.className = "portal-tab-menus no-margin-bottom w-tab-menu"
-    tabMenu.setAttribute("role", "tablist")
-
-    const tabContent = document.createElement("div")
-    tabContent.className = "portal-tab-content mob-margin-top-20 w-tab-content"
-
-    // Create tabs for each student
     students.forEach((studentKey, studentIndex) => {
       const studentData = studentsMap[studentKey]
       const tabIndex = studentIndex + 1
-      const isActive = studentIndex === 0 ? "w--current" : ""
-      const isTabActive = studentIndex === 0 ? "w--tab-active" : ""
 
-      // Create student tab header
-      const studentTabHeader = this.createStudentTabHeader(
+      const header = this.createStudentTabHeader(
         studentData,
         tabIndex,
-        isActive,
+        studentIndex === 0 ? "w--current" : "",
         studentIndex,
       )
-      tabMenu.appendChild(studentTabHeader)
+      if (header) tabMenu.appendChild(header)
 
-      // Create student tab pane with nested program tabs
-      const studentTabPane = this.createStudentTabPane(
+      const pane = this.createStudentTabPane(
         studentData,
         tabIndex,
-        isTabActive,
+        studentIndex === 0 ? "w--tab-active" : "",
         studentIndex,
       )
-      tabContent.appendChild(studentTabPane)
+      if (pane) tabContent.appendChild(pane)
     })
-
-    tabsDiv.appendChild(tabMenu)
-    tabsDiv.appendChild(tabContent)
 
     return tabsDiv
   }
 
-  // Create student tab header
+  // Clone one .student-program-info-link and fill in name, email and tags
   createStudentTabHeader(studentData, tabIndex, isActive, studentIndex) {
-    const tabHeader = document.createElement("a")
-    tabHeader.className = `student-program-info-link w-inline-block w-tab-link ${isActive}`
+    const tabHeader = this.cloneTemplate("studentTabLink")
+    if (!tabHeader) return null
+
+    tabHeader.className =
+      `student-program-info-link w-inline-block w-tab-link ${isActive}`.trim()
     tabHeader.setAttribute("data-w-tab", `Tab ${tabIndex}`)
     tabHeader.setAttribute("id", `w-tabs-1-data-w-tab-${studentIndex}`)
     tabHeader.setAttribute("href", `#w-tabs-1-data-w-pane-${studentIndex}`)
@@ -1001,8 +1028,22 @@ class NSDPortal {
     )
     tabHeader.setAttribute("tabindex", studentIndex === 0 ? "0" : "-1")
 
-    // Get unique program names for tags - only show current programs, exclude programDetailId 21(NSD Merch / Care Package program)
-    const currentSessions = studentData.sessions.filter(
+    const nameEl = tabHeader.querySelector(".student-name")
+    const emailEl = tabHeader.querySelector(".student-id")
+    if (nameEl) nameEl.textContent = studentData.studentName
+    if (emailEl) emailEl.textContent = studentData.studentEmail
+
+    this.renderProgramTags(tabHeader, studentData)
+    return tabHeader
+  }
+
+  // Pink tag when a program still has forms attached, blue otherwise.
+  // Merch / Care Package (programDetailId 21) is never tagged.
+  renderProgramTags(tabHeader, studentData) {
+    const wrapper = tabHeader.querySelector(".student-programs-wrapper")
+    if (!wrapper) return
+
+    const currentSessions = (studentData.sessions || []).filter(
       (s) =>
         s.sessionType === "current" && s.programDetail?.programDetailId != 21,
     )
@@ -1013,49 +1054,35 @@ class NSDPortal {
           .filter(Boolean),
       ),
     ]
-    const programTagsHTML = programNames
-      .map((programName, idx) => {
-        // Find sessions for this program and check if any have forms available
-        const programSessions = currentSessions.filter(
-          (s) => s.programDetail?.programName === programName,
-        )
-        const hasForms = programSessions.some(
-          (s) => s.formList && s.formList.length > 0,
-        )
-        const tagClass = hasForms
-          ? "student-program-pink-tag"
-          : "student-program-blue-tag"
-        return `
-                <div class="${tagClass}">
-                    <div class="student-prog-text">${programName}</div>
-                </div>
-            `
-      })
-      .join("")
 
-    // Hide student-programs-wrapper if no current programs
-    const programsWrapperStyle =
-      programNames.length === 0 ? 'style="display: none;"' : ""
+    wrapper.innerHTML = ""
+    if (!programNames.length) {
+      wrapper.style.display = "none"
+      return
+    }
+    wrapper.style.display = ""
 
-    tabHeader.innerHTML = `
-            <div class="width-100">
-                <div class="student-program-info-wrapper">
-                    <div class="student-name">${studentData.studentName}</div>
-                    <div class="student-id">${studentData.studentEmail}</div>
-                </div>
-                <div class="student-programs-wrapper" ${programsWrapperStyle}>
-                    ${programTagsHTML}
-                </div>
-            </div>
-        `
-
-    return tabHeader
+    programNames.forEach((programName) => {
+      const hasForms = currentSessions.some(
+        (s) =>
+          s.programDetail?.programName === programName &&
+          s.formList &&
+          s.formList.length > 0,
+      )
+      const tag = this.cloneTemplate(hasForms ? "pinkTag" : "blueTag")
+      if (!tag) return
+      const text = tag.querySelector(".student-prog-text")
+      if (text) text.textContent = programName
+      wrapper.appendChild(tag)
+    })
   }
 
-  // Create student tab pane with nested program tabs
+  // Clone one student pane and hang that student's program tabs inside it
   createStudentTabPane(studentData, tabIndex, isTabActive, studentIndex) {
-    const tabPane = document.createElement("div")
-    tabPane.className = `w-tab-pane ${isTabActive}`
+    const tabPane = this.cloneTemplate("studentTabPane")
+    if (!tabPane) return null
+
+    tabPane.className = `w-tab-pane ${isTabActive}`.trim()
     tabPane.setAttribute("data-w-tab", `Tab ${tabIndex}`)
     tabPane.setAttribute("id", `w-tabs-1-data-w-pane-${studentIndex}`)
     tabPane.setAttribute("role", "tabpanel")
@@ -1063,13 +1090,13 @@ class NSDPortal {
       "aria-labelledby",
       `w-tabs-1-data-w-tab-${studentIndex}`,
     )
+    tabPane.innerHTML = ""
 
-    // Create nested program tabs for this student
-    const programTabsContainer = this.createProgramTabsContainer(
+    const programTabs = this.createProgramTabsContainer(
       studentData.sessions,
       studentIndex,
     )
-    tabPane.appendChild(programTabsContainer)
+    if (programTabs) tabPane.appendChild(programTabs)
 
     return tabPane
   }
@@ -1130,35 +1157,12 @@ class NSDPortal {
       tabContent.appendChild(programTabPane)
     })
 
-    // If no current/future sessions, show past programs card
+    // If no current/future sessions, show the cloned past-programs card
     if (sessionsToShow.length === 0) {
       const pastSessions = sessions.filter((s) => s.sessionType === "past")
       if (pastSessions.length > 0) {
-        // Get past programs for the first past session (to identify the student)
-        const pastPrograms = this.getPastProgramsForStudent(pastSessions[0])
-        if (pastPrograms.length > 0) {
-          const pastProgramsHTML = pastPrograms
-            .map(
-              (program) => `
-                            <div class="past-program-flex-wrapper">
-                                <img loading="lazy" src="https://cdn.prod.website-files.com/6271a4bf060d543533060f47/695246e72a37f4a86f9e7878_history.svg" alt="">
-                                <p class="poppins-para no-margin-bottom">${program.programName}</p>
-                                ${program.isRefunded ? '<div class="refunded-rounded-div"><p class="poppins-para refunded-dark-gray-text">REFUNDED</p></div>' : ""}
-                            </div>
-                        `,
-            )
-            .join("")
-
-          const pastProgramCard = document.createElement("div")
-          pastProgramCard.className = "past-program-div"
-          pastProgramCard.innerHTML = `
-                        <p class="portal-node-title-dashboard">Past Program</p>
-                        <div data-portal="past-classe-list">
-                            ${pastProgramsHTML}
-                        </div>
-                    `
-          tabContent.appendChild(pastProgramCard)
-        }
+        const pastProgramCard = this.buildPastProgramCard(pastSessions[0])
+        if (pastProgramCard) tabContent.appendChild(pastProgramCard)
       }
     }
 
@@ -1224,219 +1228,267 @@ class NSDPortal {
       (i) => i.paymentId === paymentId,
     )
 
-    // Create camp info wrapper
-    const campInfoWrapper = document.createElement("div")
-    campInfoWrapper.className = "camp-info-wrapper"
-
-    // Create pre-camp content
-    const preCampContent = this.createPreCampContent(session, sessionInvoices)
-    if (preCampContent) {
-      // Append all children from the fragment to the wrapper
-      if (preCampContent.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
-        while (preCampContent.firstChild) {
-          campInfoWrapper.appendChild(preCampContent.firstChild)
-        }
-      } else {
-        campInfoWrapper.appendChild(preCampContent)
-      }
+    // Clone the Webflow camp-info block and fill it in
+    const campInfoWrapper = this.cloneTemplate("campInfo")
+    if (campInfoWrapper) {
+      this.populateCampInfo(campInfoWrapper, session, sessionInvoices)
+      tabPane.appendChild(campInfoWrapper)
+    } else {
+      console.warn("camp-info-wrapper template missing; pane left empty")
     }
-
-    tabPane.appendChild(campInfoWrapper)
 
     return tabPane
   }
 
-  // Create tab header
-  createTabHeader(session, tabIndex, isActive, index) {
-    const tabHeader = document.createElement("a")
-    tabHeader.className = `current-programs_sub-div w-inline-block w-tab-link ${isActive}`
-    tabHeader.setAttribute("data-w-tab", `Tab ${tabIndex}`)
-    tabHeader.setAttribute("id", `w-tabs-0-data-w-tab-${index}`)
-    tabHeader.setAttribute("href", `#w-tabs-0-data-w-pane-${index}`)
-    tabHeader.setAttribute("role", "tab")
-    tabHeader.setAttribute("aria-controls", `w-tabs-0-data-w-pane-${index}`)
-    tabHeader.setAttribute("aria-selected", index === 0 ? "true" : "false")
-    tabHeader.setAttribute("tabindex", index === 0 ? "0" : "-1")
+  // ---------------------------------------------------------------------------
+  // Camp info sections. Each one fills a cloned Webflow template; none of them
+  // build markup. A template that is absent disables only its own section.
+  // ---------------------------------------------------------------------------
 
-    const programName = session.programDetail?.programName || "Program"
-    const studentName = this.getStudentName(session)
-    const dateString = this.getDateString(session)
-
-    tabHeader.innerHTML = `
-            <div>
-                <div class="current-program_content-div">
-                    <div class="dm-sans current-program_subtitle">${programName}</div>
-                    <div class="dm-sans opacity-70">${studentName} ${dateString}</div>
-                </div>
-            </div>
-        `
-
-    return tabHeader
-  }
-
-  // Create tab pane content
-  createTabPane(session, tabIndex, isTabActive, index) {
-    const tabPane = document.createElement("div")
-    tabPane.className = `w-tab-pane ${isTabActive}`
-    tabPane.setAttribute("data-w-tab", `Tab ${tabIndex}`)
-    tabPane.setAttribute("id", `w-tabs-0-data-w-pane-${index}`)
-    tabPane.setAttribute("role", "tabpanel")
-    tabPane.setAttribute("aria-labelledby", `w-tabs-0-data-w-tab-${index}`)
-
-    // Store session reference for dynamic updates
-    tabPane.dataset.sessionIndex = index
-    tabPane.dataset.paymentId =
-      session.studentDetail?.uniqueIdentification || session.paymentId || ""
-
-    // Render tab content
-    this.renderTabPaneContent(tabPane, session, index)
-
-    return tabPane
-  }
-
-  // Render tab pane content (can be called to update dynamically)
-  renderTabPaneContent(tabPane, session, index) {
-    // Get invoice data for this session
-    const paymentId =
-      session.studentDetail?.uniqueIdentification || session.paymentId
-    const sessionInvoices = this.invoiceData.find(
-      (i) => i.paymentId === paymentId,
-    )
-
-    // Create pre-camp content
-    const preCampContent = this.createPreCampContent(session, sessionInvoices)
-
-    // Clear and populate tab pane
-    while (tabPane.firstChild) {
-      tabPane.removeChild(tabPane.firstChild)
-    }
-
-    // Add pre-camp section
-    if (preCampContent) {
-      tabPane.appendChild(preCampContent)
-    }
-  }
-
-  // Create pre-camp content
-  createPreCampContent(session, invoiceData) {
-    // Create a container fragment to hold all content (no wrapper class)
-    const contentContainer = document.createDocumentFragment()
-
+  // Fill a cloned .camp-info-wrapper with one session's data
+  populateCampInfo(campInfo, session, invoiceData) {
     const formList = session.formList || []
     const formCompletedList = session.formCompletedList || []
+    const progress = this.getFormProgress(session)
+
+    session._totalFormCount = 0
+
+    this.populateProgress(campInfo, session, progress)
+    // Invoices first: populateForms can add an "Invoice" category group that
+    // also carries .invoice-wrapper, which would shadow the real one.
+    this.populateInvoices(campInfo, invoiceData, session)
+    this.populateForms(campInfo, formList, formCompletedList, session, progress)
+    this.populateResources(campInfo, session)
+    this.populatePastPrograms(campInfo, session)
+    this.appendCampTopic(campInfo, session)
+  }
+
+  // Deadline line, "x% / n of m forms completed", and the bar width
+  populateProgress(campInfo, session, progress) {
+    const wrapper = campInfo.querySelector(".camp-progress-wrapper")
+    if (!wrapper) return
+
     const deadlineDate = session.programDetail?.deadlineDate
-
-    const { totalForms, completedForms, progressPercentage } =
-      this.getFormProgress(session)
-
     const deadlineText = deadlineDate
       ? `Needs to be completed by ${this.formatDate(deadlineDate)}`
       : ""
 
-    // Initialize total form count (will be incremented as forms are rendered for verification)
-    session._totalFormCount = 0
-
-    // Create header section
-    const headerDiv = document.createElement("div")
-    headerDiv.className = "camp-header-flex"
-    headerDiv.innerHTML = `
-            <div>
-                <div class="dashboard-node-header">Registration Forms &amp; Resources</div>
-            </div>
-            <div class="cross-icon">
-                <img src="https://cdn.prod.website-files.com/6271a4bf060d543533060f47/667bd034e71af9888d9eb91d_icon%20(1).svg" loading="lazy" alt="">
-            </div>
-        `
-    contentContainer.appendChild(headerDiv)
-
-    // Create forms section
-    let formsSection = null
-    if (formList.length > 0) {
-      formsSection = this.createFormsSection(
-        formList,
-        formCompletedList,
-        session,
-      )
+    if (!deadlineText || !progress.totalForms) {
+      wrapper.style.display = "none"
+      return
     }
 
-    // Create progress section - only show if deadline exists AND forms are available
-    if (deadlineText && formList.length > 0 && totalForms > 0) {
-      const progressDiv = document.createElement("div")
-      progressDiv.className = "camp-progress-wrapper"
-      progressDiv.innerHTML = `
-                <div class="dm-sans camp-text">${deadlineText}</div>
-                <div class="camp-progress-container">
-                    <div class="camp-gray-text">${progressPercentage}% / ${completedForms} of ${totalForms} forms completed</div>
-                    <div class="camp-progress-bar">
-                        <div class="sub-div" style="width: ${progressPercentage}%;"></div>
-                    </div>
-                </div>
-            `
-      contentContainer.appendChild(progressDiv)
+    wrapper.style.display = ""
+    const text = wrapper.querySelector(".camp-text")
+    const gray = wrapper.querySelector(".camp-gray-text")
+    const bar = wrapper.querySelector(".camp-progress-bar .sub-div")
+    if (text) text.textContent = deadlineText
+    if (gray) {
+      gray.textContent = `${progress.progressPercentage}% / ${progress.completedForms} of ${progress.totalForms} forms completed`
     }
-
-    // Check if all forms are completed
-    const allFormsCompleted =
-      totalForms > 0 &&
-      completedForms >= totalForms &&
-      progressPercentage === 100
-
-    // Add forms section after progress, or show message if no forms
-    if (allFormsCompleted && formList.length > 0) {
-      // Show "View All Forms" button when all forms are completed
-      const buttonWrapper = document.createElement("div")
-      const viewAllFormsButton = document.createElement("a")
-      viewAllFormsButton.href =
-        "https://www.nsdebatecamp.com/portal/registration"
-      viewAllFormsButton.setAttribute("data-portal", "view-all-forms")
-      viewAllFormsButton.className = "main-button inline-block w-button"
-      viewAllFormsButton.textContent = "View All Forms"
-      buttonWrapper.appendChild(viewAllFormsButton)
-      contentContainer.appendChild(buttonWrapper)
-    } else if (formsSection) {
-      contentContainer.appendChild(formsSection)
-    } else if (formList.length === 0 || totalForms === 0) {
-      // Show message when forms list is empty
-      const noFormsMessage = document.createElement("div")
-      noFormsMessage.className = "pre-camp_subtitle"
-      noFormsMessage.style.opacity = "0.7"
-      noFormsMessage.textContent = "Forms not available for this program"
-      contentContainer.appendChild(noFormsMessage)
-    }
-
-    // Create invoices section - only show if not all invoices are completed
-    if (invoiceData && invoiceData.invoiceList) {
-      const invoices = invoiceData.invoiceList || []
-      const completedInvoices = invoices.filter((i) => i.is_completed).length
-      const totalInvoices = invoices.length
-      const allInvoicesCompleted =
-        totalInvoices > 0 && completedInvoices >= totalInvoices
-
-      // Hide invoice section if all invoices are completed
-      if (!allInvoicesCompleted) {
-        const invoicesSection = this.createInvoicesSection(invoiceData, session)
-        if (invoicesSection) {
-          contentContainer.appendChild(invoicesSection)
-        }
-      }
-    }
-
-    // Create camp topic section
-    const campTopicSection = this.createCampTopicSection(session)
-    if (campTopicSection) {
-      contentContainer.appendChild(campTopicSection)
-    }
-
-    // Create resources section
-    const resourcesSection = this.createResourcesSection(session)
-    if (resourcesSection) {
-      contentContainer.appendChild(resourcesSection)
-    }
-
-    return contentContainer
+    if (bar) bar.style.width = `${progress.progressPercentage}%`
   }
 
-  // Create camp topic section
+  // One cloned group per form category, one cloned row per form
+  populateForms(campInfo, formList, formCompletedList, session, progress) {
+    const anchor = this.findFormsGroup(campInfo)
+    const viewAll = campInfo.querySelector('[data-portal="view-all-forms"]')
+
+    const allCompleted =
+      progress.totalForms > 0 &&
+      progress.completedForms >= progress.totalForms &&
+      progress.progressPercentage === 100
+
+    // Once every form is done the list is replaced by the "View all forms" link
+    if (viewAll) {
+      viewAll.classList.toggle("hide", !(allCompleted && formList.length > 0))
+    }
+
+    if (!anchor) return
+    if (!this.tpl.formsGroup || !this.tpl.formRow) {
+      console.warn("Form templates missing; forms section left as authored")
+      return
+    }
+
+    const parent = anchor.parentElement
+    if (!parent) return
+
+    if (allCompleted) {
+      anchor.remove()
+      return
+    }
+
+    let totalFormCount = 0
+    const groups = []
+    const categories = [...formList].sort(
+      (a, b) => (a.sequence || 0) - (b.sequence || 0),
+    )
+
+    categories.forEach((category) => {
+      const categoryName = category.name || "Forms"
+      const isInvoiceCategory = categoryName === "Invoice"
+      let forms = category.forms || []
+      if (isInvoiceCategory) {
+        forms = this.filterInvoiceForms(forms, formCompletedList)
+      }
+      if (!forms.length) return
+
+      if (!isInvoiceCategory) {
+        totalFormCount += forms.filter((f) => f.is_live).length
+      }
+
+      const group = this.cloneTemplate("formsGroup")
+      const title = group.querySelector(".registration-info-title")
+      const list = group.querySelector(".registration-info-wrapper")
+      if (!list) return
+
+      if (title) title.textContent = categoryName
+      group.classList.add(isInvoiceCategory ? "invoice-wrapper" : "forms-wrapper")
+      list.innerHTML = ""
+      list.classList.add(isInvoiceCategory ? "invoice_grid" : "form_grid")
+      list.id = `${isInvoiceCategory ? "invoice" : "form"}_${this.getPaymentId(session)}`
+
+      forms
+        .sort((a, b) => (a.sequence || 0) - (b.sequence || 0))
+        .forEach((form) => {
+          list.appendChild(
+            this.buildFormRow(
+              form,
+              formCompletedList,
+              session,
+              isInvoiceCategory ? "invoices" : "forms",
+            ),
+          )
+        })
+
+      groups.push(group)
+    })
+
+    session._totalFormCount = totalFormCount
+
+    groups.forEach((group) => parent.insertBefore(group, anchor))
+    anchor.remove()
+  }
+
+  // Reuses the Webflow .invoice-wrapper. Rows still come from
+  // createSingleInvoiceElement until an invoice row template exists in Webflow.
+  populateInvoices(campInfo, invoiceData, session) {
+    const wrapper = campInfo.querySelector(".invoice-wrapper")
+    if (!wrapper) return
+
+    const invoices = (invoiceData && invoiceData.invoiceList) || []
+    const completed = invoices.filter((i) => i.is_completed).length
+    const allCompleted = invoices.length > 0 && completed >= invoices.length
+
+    if (!invoices.length || allCompleted) {
+      wrapper.style.display = "none"
+      return
+    }
+
+    wrapper.style.display = ""
+    const list = wrapper.querySelector(".registration-info-wrapper")
+    if (!list) return
+
+    const paymentId = this.getPaymentId(session)
+    list.id = `invoice_${paymentId}`
+    this.updateInvoiceList(list, invoices, paymentId)
+  }
+
+  // One cloned .resources-link-block per uploaded file
+  populateResources(campInfo, session) {
+    const wrapper = campInfo.querySelector(".resources_wrapper")
+    if (!wrapper) return
+
+    const section = wrapper.parentElement || wrapper
+    const items = (session.uploadedContent || []).filter(
+      (item) => item.label && item.uploadedFiles && item.uploadedFiles[0],
+    )
+
+    if (!items.length || !this.tpl.resourceLink) {
+      section.style.display = "none"
+      return
+    }
+
+    section.style.display = ""
+    wrapper.innerHTML = ""
+    items.forEach((item) => {
+      const link = this.cloneTemplate("resourceLink")
+      if (!link) return
+      const text = link.querySelector(".resources-text-blue")
+      link.setAttribute("href", item.uploadedFiles[0])
+      link.setAttribute("target", "_blank")
+      if (text) text.textContent = item.label
+      wrapper.appendChild(link)
+    })
+  }
+
+  // Past programs shown inside a program pane
+  populatePastPrograms(campInfo, session) {
+    const container = campInfo.querySelector(".past-program-div")
+    if (!container) return
+
+    const pastPrograms = this.getPastProgramsForStudent(session)
+    if (
+      !pastPrograms.length ||
+      !this.fillPastProgramCard(container, pastPrograms)
+    ) {
+      container.style.display = "none"
+      return
+    }
+    container.style.display = ""
+  }
+
+  // Standalone past-program card, used when a student has no current programs
+  buildPastProgramCard(pastSession) {
+    const pastPrograms = this.getPastProgramsForStudent(pastSession)
+    if (!pastPrograms.length) return null
+
+    const card = this.cloneTemplate("pastProgramCard")
+    if (!card) return null
+    return this.fillPastProgramCard(card, pastPrograms) ? card : null
+  }
+
+  // Shared row rendering for both past-program cards
+  fillPastProgramCard(card, pastPrograms) {
+    if (!this.tpl.pastProgramRow) return false
+
+    const list =
+      card.querySelector('[data-portal="past-classe-list"]') ||
+      card.querySelector(".past-program-flex-wrapper")?.parentElement
+    if (!list) return false
+
+    list.setAttribute("data-portal", "past-classe-list")
+    list.innerHTML = ""
+
+    pastPrograms.forEach((program) => {
+      const row = this.cloneTemplate("pastProgramRow")
+      if (!row) return
+      const name = row.querySelector(".poppins-para.no-margin-bottom")
+      const badge = row.querySelector(".refunded-rounded-div")
+      if (name) name.textContent = program.programName
+      if (badge && !program.isRefunded) badge.remove()
+      list.appendChild(row)
+    })
+
+    return true
+  }
+
+  // DEFERRED: no Webflow template for the camp-topic block yet, so this still
+  // builds its own markup. Swap for a clone once the element exists.
+  appendCampTopic(campInfo, session) {
+    const section = this.createCampTopicSection(session)
+    if (!section) return
+
+    const resources = campInfo.querySelector(".resources_wrapper")
+    const before = resources ? resources.parentElement : null
+    if (before && before.parentElement === campInfo) {
+      campInfo.insertBefore(section, before)
+    } else {
+      campInfo.appendChild(section)
+    }
+  }
+
+  // DEFERRED: camp-topic markup (see appendCampTopic)
   createCampTopicSection(session) {
     const campTopic = session.programDetail?.campTopic || ""
     if (!campTopic) {
@@ -1452,130 +1504,6 @@ class NSDPortal {
                 <div>${campTopic}</div>
             </div>
         `
-    return container
-  }
-
-  // Create forms section
-  createFormsSection(formList, formCompletedList, session) {
-    const container = document.createElement("div")
-
-    let formsHTML = this.renderFormCategories(
-      formList,
-      formCompletedList,
-      session,
-    )
-    if (!formsHTML) {
-      return null
-    }
-
-    container.innerHTML = `
-            <a href="#" data-portal="view-all-forms" class="main-button inline-block hide w-button">View All forms</a>
-            ${formsHTML}
-        `
-
-    return container
-  }
-
-  // Create invoices section
-  createInvoicesSection(invoiceData, session) {
-    const container = document.createElement("div")
-    const paymentId =
-      session.studentDetail?.uniqueIdentification || session.paymentId
-    const invoices = invoiceData.invoiceList || []
-    const completedInvoices = invoices.filter((i) => i.is_completed).length
-    const totalInvoices = invoices.length
-    const progressPercentage =
-      totalInvoices > 0
-        ? Math.round((completedInvoices / totalInvoices) * 100)
-        : 0
-
-    container.innerHTML = `
-            <a href="#" data-portal="view-all-invoices" class="main-button inline-block hide w-button">View All Invoices</a>
-                <div class="invoice-wrapper">
-                <div class="registration-info-title">Invoices</div>
-                <div class="registration-info-wrapper" id="invoice_${paymentId}">
-                </div>
-                </div>
-        `
-
-    // Add invoices with proper event handlers
-    const invoiceContainer = container.querySelector(`#invoice_${paymentId}`)
-    if (invoiceContainer && invoices.length > 0) {
-      this.updateInvoiceList(invoiceContainer, invoices, paymentId)
-    }
-
-    return container
-  }
-
-  // Create resources section
-  createResourcesSection(session) {
-    const container = document.createElement("div")
-    const uploadedContent = session.uploadedContent || []
-
-    // Get past programs for this student
-    const pastPrograms = this.getPastProgramsForStudent(session)
-
-    // Build resources HTML (uploadedContent goes in resources_wrapper)
-    const resourcesHTML = uploadedContent
-      .filter(
-        (item) => item.label && item.uploadedFiles && item.uploadedFiles[0],
-      )
-      .map(
-        (item) => `
-                <a href="${item.uploadedFiles[0]}" target="_blank" class="resources-link-block w-inline-block">
-                    <div class="resources-div">
-                        <div class="resources-text-blue">${item.label}</div>
-                    </div>
-                </a>
-            `,
-      )
-      .join("")
-
-    // Build past programs HTML (goes in past-program-div)
-    const pastProgramsHTML = pastPrograms
-      .map(
-        (program) => `
-                <div class="past-program-flex-wrapper">
-                    <img loading="lazy" src="https://cdn.prod.website-files.com/6271a4bf060d543533060f47/695246e72a37f4a86f9e7878_history.svg" alt="">
-                    <p class="poppins-para no-margin-bottom">${program.programName}</p>
-                    ${program.isRefunded ? '<div class="refunded-rounded-div"><p class="poppins-para refunded-dark-gray-text">REFUNDED</p></div>' : ""}
-                </div>
-            `,
-      )
-      .join("")
-
-    // Only show section if there are resources or past programs
-    if (uploadedContent.length === 0 && pastPrograms.length === 0) {
-      return null
-    }
-
-    container.innerHTML = `
-            <div>
-                ${
-                  uploadedContent.length > 0
-                    ? `
-                <div class="dashboard-node-header margin-bottom-20">Resources</div>
-                <div class="resources_wrapper">
-                    ${resourcesHTML}
-                </div> 
-            </div>`
-                    : ""
-                }
-                ${
-                  pastPrograms.length > 0
-                    ? `
-                <div class="past-program-div">
-                    <p class="portal-node-title-dashboard">Past Program</p>
-                    <div data-portal="past-classe-list">
-                        ${pastProgramsHTML}
-                    </div>
-                </div>
-                `
-                    : ""
-                }
-            
-        `
-
     return container
   }
 
@@ -1614,97 +1542,6 @@ class NSDPortal {
     return uniquePrograms
   }
 
-  // Render form categories
-  renderFormCategories(formList, formCompletedList, session) {
-    let html = ""
-
-    // Track total forms count (only non-invoice forms)
-    let totalFormCount = 0
-
-    formList.sort((a, b) => (a.sequence || 0) - (b.sequence || 0))
-
-    formList.forEach((category) => {
-      if (!category.forms || category.forms.length === 0) {
-        return
-      }
-
-      const categoryHTML = this.renderFormCategory(
-        category,
-        formCompletedList,
-        session,
-        (count) => {
-          if (category.name !== "Invoice") {
-            totalFormCount += count
-          }
-        },
-      )
-      if (categoryHTML) {
-        html += categoryHTML
-      }
-    })
-
-    // Store total form count for progress calculation
-    session._totalFormCount = totalFormCount
-
-    return html
-  }
-
-  // Render single form category
-  renderFormCategory(category, formCompletedList, session, countCallback) {
-    const categoryName = category.name || "Forms"
-    let forms = category.forms || []
-    const paymentId =
-      session.studentDetail?.uniqueIdentification || session.paymentId
-    const isInvoiceCategory = categoryName === "Invoice"
-
-    // Filter invoice-related forms based on completion status
-    if (isInvoiceCategory) {
-      forms = this.filterInvoiceForms(forms, formCompletedList)
-    }
-
-    if (forms.length === 0) {
-      return ""
-    }
-
-    const gridId = isInvoiceCategory
-      ? `invoice_${paymentId}`
-      : `form_${paymentId}`
-    const gridClass = isInvoiceCategory ? "invoice_grid" : "form_grid"
-
-    // Count live forms for progress (only non-invoice categories)
-    let liveFormCount = 0
-    if (!isInvoiceCategory) {
-      liveFormCount = forms.filter((f) => f.is_live).length
-    }
-
-    let formsHTML = forms
-      .sort((a, b) => (a.sequence || 0) - (b.sequence || 0))
-      .map((form) =>
-        this.renderSingleForm(
-          form,
-          formCompletedList,
-          session,
-          isInvoiceCategory ? "invoices" : "forms",
-        ),
-      )
-      .join("")
-
-    // Call callback to update total count
-    if (countCallback && !isInvoiceCategory) {
-      countCallback(liveFormCount)
-    }
-    // add class name dynamically invoice-wrapper or forms-wrapper
-    const wrapperClass = isInvoiceCategory ? "invoice-wrapper" : "forms-wrapper"
-    return `
-            <div class="${wrapperClass}">
-                <div class="registration-info-title">${categoryName}</div>
-                <div class="registration-info-wrapper ${gridClass}" id="${gridId}">
-                    ${formsHTML}
-                </div>
-            </div>
-        `
-  }
-
   // Filter invoice-related forms based on completion status of dropoff/pickup forms
   filterInvoiceForms(forms, formCompletedList) {
     return forms.filter((item) => {
@@ -1724,33 +1561,21 @@ class NSDPortal {
     })
   }
 
-  // Render single form
-  renderSingleForm(form, formCompletedList, session, type = "forms") {
+  // Resolve a form's link, label and completion state. Pure logic, no markup.
+  getFormLinkState(form, formCompletedList, session, type = "forms") {
     const isCompleted = formCompletedList.some((f) => f.formId === form.formId)
     const isLive = form.is_live || false
     const formId = form.formId
-    const formName = form.name || "Form"
-    const paymentId =
-      session.studentDetail?.uniqueIdentification || session.paymentId
+    const paymentId = this.getPaymentId(session)
     const studentEmail = session.studentDetail?.studentEmail || ""
     const programDetailId = session.programDetail?.programDetailId || ""
-
-    // Check if program is live (before deadline)
-    const deadlineDate = session.programDetail?.deadlineDate
-    const isLiveProgram = this.checkProgramDeadline(deadlineDate)
-
-    // Track total form count (only for live forms with type == 'forms')
-    // This matches portal.js logic where $totalForm++ only happens when is_live && type == 'forms'
-    if (isLive && type === "forms") {
-      if (!session._totalFormCount) {
-        session._totalFormCount = 0
-      }
-      session._totalFormCount++
-    }
+    const isLiveProgram = this.checkProgramDeadline(
+      session.programDetail?.deadlineDate,
+    )
 
     let link = "#"
     let linkText = "Coming Soon"
-    let added_by_admin = false
+    let addedByAdmin = false
 
     if (isLive) {
       if (isCompleted) {
@@ -1764,7 +1589,7 @@ class NSDPortal {
             linkText = "View Form"
           }
         } else {
-          added_by_admin = true
+          addedByAdmin = true
           linkText = "Completed"
         }
       } else {
@@ -1773,168 +1598,76 @@ class NSDPortal {
       }
     }
 
-    // Add iframe when it's live and above certain screenwidth
-    const iframeClassName =
-      isLive && window.innerWidth > 1200 && !added_by_admin
-        ? "iframe-lightbox-link"
-        : ""
-    const form_link_text =
+    // Invoice-subtype forms are labelled "Invoice" rather than "Form"
+    const isInvoiceForm =
       form.form_sub_type == "dropoff_invoice" ||
       form.form_sub_type == "pickup_invoice"
-        ? "Invoice"
-        : "Form"
 
-    // Update link text for invoice forms
-    if (
-      isLive &&
-      !added_by_admin &&
-      (form.form_sub_type == "dropoff_invoice" ||
-        form.form_sub_type == "pickup_invoice")
-    ) {
+    if (isLive && !addedByAdmin && isInvoiceForm) {
       if (isCompleted) {
         linkText =
-          isLiveProgram && form.is_editable
-            ? `Edit ${form_link_text}`
-            : `View ${form_link_text}`
+          isLiveProgram && form.is_editable ? "Edit Invoice" : "View Invoice"
       } else {
-        linkText = `Go to ${form_link_text}`
+        linkText = "Go to Invoice"
       }
     }
 
-    const iconUrl = isCompleted
-      ? "https://uploads-ssl.webflow.com/6271a4bf060d543533060f47/639c495f35742c15354b2e0d_circle-check-regular.png"
-      : "https://uploads-ssl.webflow.com/6271a4bf060d543533060f47/639c495fdc487955887ade5b_circle-regular.png"
-
-    const completedClass = isCompleted ? " completed_form" : ""
-
-    return `
-            <div class="registration-info-grid">
-                <img width="20" loading="lazy" src="${iconUrl}" alt="">
-                <div class="dm-sans bold-500${completedClass}">${formName}</div>
-                <a href="${link}" class="dashboard_link-block w-inline-block ${iframeClassName}">
-                    <div class="dm-sans medium-red-with-opacity">${linkText}</div>
-                </a>
-            </div>
-        `
-  }
-
-  // Render invoice section
-  renderInvoiceSection(invoiceData, session) {
-    const paymentId =
-      session.studentDetail?.uniqueIdentification || session.paymentId
-    const invoices = invoiceData.invoiceList || []
-    const completedInvoices = invoices.filter((i) => i.is_completed).length
-    const totalInvoices = invoices.length
-    const progressPercentage =
-      totalInvoices > 0
-        ? Math.round((completedInvoices / totalInvoices) * 100)
-        : 0
-
-    return `
-            <div>
-                <div class="pre-camp_subtitle-wrapper">
-                    <div class="pre-camp_subtitle">Invoices</div>
-                    <div class="pre-camp_progress-container">
-                        <div class="pre-camp_subtitle opacity-50">${progressPercentage}% / ${completedInvoices} of ${totalInvoices} invoices complete</div>
-                        <div class="pre-camp_progress-bar">
-                            <div class="sub-div" style="width: ${progressPercentage}%;"></div>
-                        </div>
-                    </div>
-                </div>
-                <div class="registration-info-wrapper invoice_grid" id="invoice_${paymentId}">
-                    ${this.renderInvoiceList(invoices, paymentId)}
-                </div>
-            </div>
-        `
-  }
-
-  // Render invoice list
-  renderInvoiceList(invoices, paymentId) {
-    if (!invoices || invoices.length === 0) {
-      return ""
+    return {
+      isCompleted,
+      link,
+      linkText,
+      useLightbox: isLive && window.innerWidth > 1200 && !addedByAdmin,
+      iconUrl: isCompleted ? FORM_ICON_COMPLETE : FORM_ICON_INCOMPLETE,
     }
-
-    return invoices
-      .map((invoice) => this.renderSingleInvoice(invoice, paymentId))
-      .join("")
   }
 
-  // Update invoice list with event handlers (for dynamic updates)
+  // Clone a Webflow .registration-info-grid row and fill it in
+  buildFormRow(form, formCompletedList, session, type = "forms") {
+    const row = this.cloneTemplate("formRow")
+    if (!row) return document.createDocumentFragment()
+
+    const state = this.getFormLinkState(form, formCompletedList, session, type)
+    const icon = row.querySelector("img")
+    const label =
+      row.querySelector(".dm-sans.bold-500") || row.querySelector(".dm-sans")
+    const link = row.querySelector("a.dashboard_link-block")
+    const linkLabel = link ? link.querySelector("div") : null
+
+    if (icon) icon.setAttribute("src", state.iconUrl)
+    if (label) {
+      label.textContent = form.name || "Form"
+      label.classList.toggle("completed_form", state.isCompleted)
+      label.removeAttribute("id")
+    }
+    if (link) {
+      link.setAttribute("href", state.link)
+      link.classList.toggle("iframe-lightbox-link", state.useLightbox)
+      link.removeAttribute("id")
+    }
+    if (linkLabel) linkLabel.textContent = state.linkText
+
+    return row
+  }
+
+  // Fill an invoice list container with one row per invoice
   updateInvoiceList(container, invoices, paymentId) {
     if (!container || !invoices || invoices.length === 0) {
       return
     }
 
-    // Clear existing content
     container.innerHTML = ""
 
-    // Add each invoice with proper event handlers
     invoices.forEach((invoice) => {
       const invoiceElement = this.createSingleInvoiceElement(invoice, paymentId)
       container.appendChild(invoiceElement)
     })
 
-    // Initialize tooltips for payment process messages
+    // Tooltips for the payment-process message
     this.initializeToolTips()
   }
 
-  // Render single invoice (returns HTML string for initial render)
-  renderSingleInvoice(invoice, paymentId) {
-    const isCompleted = invoice.is_completed || false
-    const status = invoice.status || ""
-    const isProcessing = status === "Processing"
-    const isFailed = status === "Failed"
-    const invoiceName = invoice.invoiceName || "Invoice"
-    const editable = isCompleted
-    const completed = editable && (status == "Complete" || !status)
-
-    let iconUrl = this.getCheckedInvoiceIcon(completed, isFailed, isProcessing)
-
-    const completedClass = completed ? " completed_form" : "inprogress"
-    let linkHTML = ""
-
-    if (editable && !isFailed) {
-      linkHTML = `<a href="#" class="dashboard_link-block w-inline-block"><div class="dm-sans opacity-70">${isProcessing ? "Processing..." : "Completed"}</div></a>`
-    } else {
-      const paymentLinks = invoice.jotFormUrlLink || []
-      if (paymentLinks.length > 0) {
-        // Sort payment links by title
-        const sortedLinks = [...paymentLinks].sort((a, b) =>
-          a.title > b.title ? 1 : b.title > a.title ? -1 : 0,
-        )
-        linkHTML = sortedLinks
-          .map(
-            (link) =>
-              `<a href="#" class="dashboard_link-block w-inline-block ${link.paymentType}" data-invoice-id="${invoice.invoice_id}" data-payment-link-id="${link.paymentLinkId}" data-amount="${link.amount}" data-payment-id="${paymentId}" data-invoice-name="${invoiceName}">
-                        <div class="dm-sans opacity-70">${link.title}</div>
-                    </a>`,
-          )
-          .join("")
-      } else {
-        linkHTML =
-          '<a href="#" class="dashboard_link-block w-inline-block"><div class="dm-sans opacity-70">Go to Invoice</div></a>'
-      }
-    }
-
-    // Add tooltip info if payment process message exists
-    const paymentProcessMsg = invoice.paymentProcessMsg || ""
-    const tooltipHTML = paymentProcessMsg
-      ? `<span class="info_text" tip="${paymentProcessMsg}" tip-top tip-left>i</span>`
-      : ""
-
-    return `
-            <div class="registration-info-grid" data-invoice-id="${invoice.invoice_id}">
-                <img width="20" loading="lazy" src="${iconUrl}" alt="">
-                <div class="dm-sans bold-500 ${completedClass}">${invoiceName}</div>
-                <div class="linkContainer">
-                    ${tooltipHTML}
-                    ${linkHTML}
-                </div>
-            </div>
-        `
-  }
-
-  // Create single invoice DOM element (for dynamic updates)
+  // DEFERRED: builds its own row markup. Needs a Webflow .registration-info-grid
+  // variant with .linkContainer + span.info_text before it can clone instead.
   createSingleInvoiceElement(invoice, paymentId) {
     const $this = this
     const preCampRow = document.createElement("div")
@@ -2111,55 +1844,6 @@ class NSDPortal {
         console.error("Error processing payment response:", error)
       }
     }
-  }
-
-  // Render resources
-  renderResources(session, isDuringCamp = false) {
-    const uploadedContent = session.uploadedContent || []
-
-    if (uploadedContent.length === 0) {
-      return ""
-    }
-
-    const resourcesHTML = uploadedContent
-      .filter(
-        (item) => item.label && item.uploadedFiles && item.uploadedFiles[0],
-      )
-      .map(
-        (item) => `
-                <a href="${item.uploadedFiles[0]}" target="_blank" class="resources-link-block w-inline-block">
-                    <div class="resources-div">
-                        <div class="resources-text-blue">${item.label}</div>
-                    </div>
-                </a>
-            `,
-      )
-      .join("")
-
-    if (!resourcesHTML) {
-      return ""
-    }
-
-    return `
-            <div>
-                <div class="pre-camp_subtitle-wrapper">
-                    <div class="pre-camp_subtitle">Resources</div>
-                </div>
-                <div class="resources_wrapper">
-                    ${resourcesHTML}
-                </div>
-            </div>
-        `
-  }
-
-  // Render progress bar
-  renderProgressBar(completed, total, percentage) {
-    return `
-            <div class="pre-camp_subtitle opacity-50">${percentage}% / ${completed} of ${total} forms completed</div>
-            <div class="pre-camp_progress-bar">
-                <div class="sub-div" style="width: ${percentage}%;"></div>
-            </div>
-        `
   }
 
   // Match registration page progress: count only live forms shown in the portal
