@@ -50,27 +50,55 @@ class NSDPortal {
       return
     }
 
-    const grab = (parent, selector) => {
-      const node = parent ? parent.querySelector(selector) : null
+    // Prefer an explicit data-portal-tpl marker, fall back to the class the
+    // Webflow page uses today. Both work, so markers can be added gradually.
+    const find = (parent, name, selector) => {
+      if (!parent) return null
+      return (
+        parent.querySelector(`[data-portal-tpl="${name}"]`) ||
+        (selector ? parent.querySelector(selector) : null)
+      )
+    }
+    const grab = (parent, name, selector) => {
+      const node = find(parent, name, selector)
       return node ? node.cloneNode(true) : null
     }
 
-    const tabsShell = root.querySelector(".portal-tab.w-tabs")
-    const campInfo = root.querySelector(".camp-info-wrapper")
-    const formsGroup = this.findFormsGroup(campInfo)
+    const tabsShell = find(root, "student-tabs", ".portal-tab.w-tabs")
+    const campInfo = find(root, "camp-info", ".camp-info-wrapper")
+    const formsGroup =
+      find(campInfo, "forms-group", null) || this.findFormsGroup(campInfo)
 
     this.tpl = {
       tabsShell: tabsShell ? tabsShell.cloneNode(true) : null,
-      studentTabLink: grab(tabsShell, ".student-program-info-link"),
-      studentTabPane: grab(tabsShell, ".portal-tab-content > .w-tab-pane"),
-      pinkTag: grab(tabsShell, ".student-program-pink-tag"),
-      blueTag: grab(tabsShell, ".student-program-blue-tag"),
+      studentTabLink: grab(
+        tabsShell,
+        "student-tab",
+        ".student-program-info-link",
+      ),
+      studentTabPane: grab(
+        tabsShell,
+        "student-pane",
+        ".portal-tab-content > .w-tab-pane",
+      ),
+      pinkTag: grab(tabsShell, "program-tag-pink", ".student-program-pink-tag"),
+      blueTag: grab(tabsShell, "program-tag-blue", ".student-program-blue-tag"),
       campInfo: campInfo ? campInfo.cloneNode(true) : null,
       formsGroup: formsGroup ? formsGroup.cloneNode(true) : null,
-      formRow: grab(campInfo, ".registration-info-grid"),
-      resourceLink: grab(campInfo, ".resources-link-block"),
-      pastProgramCard: grab(campInfo, ".past-program-div"),
-      pastProgramRow: grab(campInfo, ".past-program-flex-wrapper"),
+      formRow: grab(campInfo, "form-row", ".registration-info-grid"),
+      resourceLink: grab(campInfo, "resource-link", ".resources-link-block"),
+      pastProgramCard: grab(campInfo, "past-program-card", ".past-program-div"),
+      pastProgramRow: grab(
+        campInfo,
+        "past-program-row",
+        ".past-program-flex-wrapper",
+      ),
+      campTopic: grab(campInfo, "camp-topic", null),
+      invoiceRow: grab(campInfo, "invoice-row", null),
+      invoiceLink: grab(campInfo, "invoice-link", null),
+      tooltip: grab(root, "tooltip", ".tooltip"),
+      emptyPortal: grab(root, "empty-portal", ".no-data-message"),
+      emptyForms: grab(root, "empty-forms", ".pre-camp_subtitle"),
     }
 
     const missing = Object.keys(this.tpl).filter((key) => !this.tpl[key])
@@ -79,10 +107,19 @@ class NSDPortal {
     }
   }
 
-  // Deep clone of a cached template, or null when it was never found
+  /**
+   * Deep clone of a cached template, or null when it was never found.
+   * A template may be hidden and marked in Webflow; a rendered copy is neither,
+   * so the marker and the hidden/active state classes come off the root node.
+   */
   cloneTemplate(name) {
     const template = this.tpl ? this.tpl[name] : null
-    return template ? template.cloneNode(true) : null
+    if (!template) return null
+
+    const clone = template.cloneNode(true)
+    clone.classList.remove("hide", "w--current", "w--tab-active")
+    clone.removeAttribute("data-portal-tpl")
+    return clone
   }
 
   /**
@@ -782,10 +819,12 @@ class NSDPortal {
       return
     }
 
-    // Remove only what this renderer owns, so Webflow siblings survive
+    // Remove only what this renderer owns, so Webflow siblings and template bin survive
     container
       .querySelectorAll(".portal-tab.w-tabs, .no-data-message")
-      .forEach((el) => el.remove())
+      .forEach((el) => {
+        if (!el.closest('[data-portal-tpl="bin"]')) el.remove()
+      })
 
     if (this.allSessions.length === 0) {
       container.appendChild(this.createEmptyState("No programs found"))
@@ -811,10 +850,11 @@ class NSDPortal {
     this.initializeWebflowTabs()
   }
 
-  // DEFERRED: .no-data-message has no Webflow template yet
   createEmptyState(message) {
-    const el = document.createElement("div")
-    el.className = "no-data-message"
+    const el = this.cloneTemplate("emptyPortal") || document.createElement("div")
+    if (!el.classList.contains("no-data-message")) {
+      el.className = "no-data-message"
+    }
     el.textContent = message
     return el
   }
@@ -1366,7 +1406,12 @@ class NSDPortal {
 
     session._totalFormCount = totalFormCount
 
-    groups.forEach((group) => parent.insertBefore(group, anchor))
+    if (groups.length === 0) {
+      const emptyForms = this.cloneTemplate("emptyForms")
+      if (emptyForms) parent.insertBefore(emptyForms, anchor)
+    } else {
+      groups.forEach((group) => parent.insertBefore(group, anchor))
+    }
     anchor.remove()
   }
 
@@ -1473,11 +1518,28 @@ class NSDPortal {
     return true
   }
 
-  // DEFERRED: no Webflow template for the camp-topic block yet, so this still
-  // builds its own markup. Swap for a clone once the element exists.
   appendCampTopic(campInfo, session) {
-    const section = this.createCampTopicSection(session)
-    if (!section) return
+    const placeholder = campInfo.querySelector('[data-portal-tpl="camp-topic"]')
+    const campTopic = session.programDetail?.campTopic || ""
+
+    if (!campTopic) {
+      if (placeholder) placeholder.remove()
+      return
+    }
+
+    const section = this.cloneTemplate("campTopic")
+    if (!section) {
+      if (placeholder) placeholder.remove()
+      return
+    }
+
+    const topicText = section.querySelector('[data-portal="camp-topic-text"]')
+    if (topicText) topicText.textContent = campTopic
+
+    if (placeholder) {
+      placeholder.replaceWith(section)
+      return
+    }
 
     const resources = campInfo.querySelector(".resources_wrapper")
     const before = resources ? resources.parentElement : null
@@ -1486,25 +1548,6 @@ class NSDPortal {
     } else {
       campInfo.appendChild(section)
     }
-  }
-
-  // DEFERRED: camp-topic markup (see appendCampTopic)
-  createCampTopicSection(session) {
-    const campTopic = session.programDetail?.campTopic || ""
-    if (!campTopic) {
-      return null
-    }
-
-    const container = document.createElement("div")
-    container.innerHTML = `
-            <div>
-                <div class="pre-camp_subtitle-wrapper">
-                    <div class="pre-camp_subtitle">Camp Topic</div>
-                </div>
-                <div>${campTopic}</div>
-            </div>
-        `
-    return container
   }
 
   // Get past programs for a specific student
@@ -1666,12 +1709,15 @@ class NSDPortal {
     this.initializeToolTips()
   }
 
-  // DEFERRED: builds its own row markup. Needs a Webflow .registration-info-grid
-  // variant with .linkContainer + span.info_text before it can clone instead.
   createSingleInvoiceElement(invoice, paymentId) {
     const $this = this
-    const preCampRow = document.createElement("div")
-    preCampRow.classList.add("registration-info-grid")
+    const row = this.cloneTemplate("invoiceRow")
+    if (!row) {
+      console.warn("Invoice row template missing; skipping invoice", invoice.invoiceName)
+      return document.createDocumentFragment()
+    }
+
+    row.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"))
 
     const editable = invoice.is_completed || false
     const completed =
@@ -1685,85 +1731,79 @@ class NSDPortal {
       processing,
     )
 
-    const img = document.createElement("img")
-    img.setAttribute("width", "20")
-    img.setAttribute("src", checkedInIcon)
-    img.setAttribute("loading", "lazy")
-    img.setAttribute("alt", "")
+    const img = row.querySelector("img")
+    if (img) img.setAttribute("src", checkedInIcon)
 
-    const comClass = completed ? "completed_form" : "inprogress"
-    const completedForm = document.createElement("div")
-    completedForm.classList.add("dm-sans", "bold-500", comClass)
-    completedForm.textContent = invoice.invoiceName
-
-    const linkContainer = document.createElement("div")
-    linkContainer.classList.add("linkContainer")
-    const jotFormUrlLink = invoice.jotFormUrlLink || []
-
-    let info_text = null
-    if (paymentProcessMsg) {
-      info_text = document.createElement("span")
-      info_text.className = "info_text"
-      info_text.innerHTML = "i"
-      info_text.setAttribute("tip", paymentProcessMsg)
-      info_text.setAttribute("tip-top", "")
-      info_text.setAttribute("tip-left", "")
+    const label = row.querySelector(".dm-sans.bold-500")
+    if (label) {
+      label.textContent = invoice.invoiceName
+      label.classList.toggle("completed_form", completed)
+      label.classList.toggle("inprogress", !completed)
     }
 
+    // TODO: "i" info badge (.info_text) disabled for now. Re-enable once the
+    // Webflow template exists.
+    // const infoText = row.querySelector(".info_text")
+    // if (infoText) {
+    //   if (paymentProcessMsg) {
+    //     infoText.setAttribute("tip", paymentProcessMsg)
+    //     infoText.setAttribute("tip-top", "")
+    //     infoText.setAttribute("tip-left", "")
+    //   } else {
+    //     infoText.remove()
+    //   }
+    // }
+
+    // Remove template link(s) and clone per payment method directly into the row
+    row
+      .querySelectorAll('[data-portal-tpl="invoice-link"], a.dashboard_link-block')
+      .forEach((el) => el.remove())
+
+    const buildInvoiceLink = (text, paymentType) => {
+      const linkEl = this.cloneTemplate("invoiceLink")
+      if (!linkEl) return null
+      linkEl.removeAttribute("id")
+      linkEl.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"))
+      if (paymentType) linkEl.classList.add(paymentType)
+      const textEl = linkEl.querySelector(".dm-sans") || linkEl
+      textEl.textContent = text
+      return linkEl
+    }
+
+    const jotFormUrlLink = invoice.jotFormUrlLink || []
     if (!editable || failed) {
       const sortedLinks = [...jotFormUrlLink].sort((a, b) =>
         a.title > b.title ? 1 : b.title > a.title ? -1 : 0,
       )
-      if (sortedLinks.length > 0) {
-        sortedLinks.forEach((link) => {
-          const paymentLink = document.createElement("a")
-          paymentLink.classList.add(
-            "dashboard_link-block",
-            "w-inline-block",
+      sortedLinks.forEach((link) => {
+        const paymentLink = buildInvoiceLink(link.title, link.paymentType)
+        if (!paymentLink) return
+        paymentLink.addEventListener("click", function (e) {
+          e.preventDefault()
+          const textEl = paymentLink.querySelector(".dm-sans") || paymentLink
+          textEl.textContent = "Processing..."
+          $this.initializeStripePayment(
+            invoice.invoice_id,
+            invoice.invoiceName,
+            link.amount,
+            link.paymentLinkId,
+            paymentLink,
+            link.title,
             link.paymentType,
+            paymentId,
           )
-          const paymentText = document.createElement("div")
-          paymentText.classList.add("dm-sans", "opacity-70")
-          paymentText.textContent = link.title
-          paymentLink.appendChild(paymentText)
-
-          paymentLink.addEventListener("click", function (e) {
-            e.preventDefault()
-            paymentLink.innerHTML =
-              "<div class='dm-sans opacity-70'>Processing...</div>"
-            $this.initializeStripePayment(
-              invoice.invoice_id,
-              invoice.invoiceName,
-              link.amount,
-              link.paymentLinkId,
-              paymentLink,
-              link.title,
-              link.paymentType,
-              paymentId,
-            )
-          })
-          linkContainer.appendChild(paymentLink)
         })
-      }
+        row.appendChild(paymentLink)
+      })
     } else {
-      const paymentLink = document.createElement("a")
-      paymentLink.classList.add("dashboard_link-block", "w-inline-block")
-      const paymentText = document.createElement("div")
-      paymentText.classList.add("dm-sans", "opacity-70")
-      paymentText.textContent = processing ? "Processing..." : "Completed"
-      paymentLink.appendChild(paymentText)
-      linkContainer.appendChild(paymentLink)
+      const statusLink = buildInvoiceLink(
+        processing ? "Processing..." : "Completed",
+        null,
+      )
+      if (statusLink) row.appendChild(statusLink)
     }
 
-    preCampRow.appendChild(img)
-    preCampRow.appendChild(completedForm)
-
-    if (info_text) {
-      linkContainer.prepend(info_text)
-    }
-
-    preCampRow.appendChild(linkContainer)
-    return preCampRow
+    return row
   }
 
   // Returns the appropriate icon URL based on invoice status
@@ -2022,9 +2062,8 @@ class NSDPortal {
         continue
       }
 
-      const tip = document.createElement("div")
-      tip.innerHTML = ""
-      tip.classList.add("tooltip")
+      const tip = this.cloneTemplate("tooltip") || document.createElement("div")
+      if (!tip.classList.contains("tooltip")) tip.classList.add("tooltip")
       tip.textContent = el.getAttribute("tip")
 
       const x = el.hasAttribute("tip-left") ? "calc(-100% - 5px)" : "16px"
