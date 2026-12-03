@@ -1,7 +1,7 @@
 /*
 Purpose: Loader for the family member grid that fetches household profiles, sorts them, and wires edit actions.
 
-Brief Logic: Fetches family member data from API endpoint and sorts it with current member first. Displays sorted members in a grid with edit/delete functionality based on account type and permissions.
+Brief Logic: Fetches family member data from API endpoint and sorts it with current member first. On the redesigned page, renders Parent, student, and account-not-created rows. Edit and delete still use the existing modal and APIs.
 
 Are there any dependent JS files: nsd-auth.js (Bearer token for protected API)
 */
@@ -49,25 +49,49 @@ class FamilyMember {
         }
         return el
     }
-    // Fetches and displays all family member data sorted with current member first
+    // Fetches and displays all family member data sorted with current member first.
+    // The redesigned page renders rows inside .family-members-container.
+    // A page that still uses .family-member-grid-wrapper keeps the previous cards.
     async displayFamilyMember() {
         var spinner = document.getElementById("half-circle-spinner")
-        spinner.style.display = "block"
-        var familyData = await this.fetchData(
-            this.authApiBase,
-            "/getAllFamilyData/" + this.memberId,
-        )
-        console.log("family Data", familyData)
-        const FamilyMemberWrapper = document.querySelector(
-            ".family-member-grid-wrapper",
-        )
-        FamilyMemberWrapper.innerHTML = ""
-        familyData = this.sortDataBasedOnMemberId(familyData, this.memberId)
-        familyData.forEach((element) => {
-            let singleFamily = this.getSingleFamilyData(element)
-            FamilyMemberWrapper.appendChild(singleFamily)
-        })
-        spinner.style.display = "none"
+        if (spinner) spinner.style.display = "block"
+        try {
+            var familyData = await this.fetchData(
+                this.authApiBase,
+                "/getAllFamilyData/" + this.memberId,
+            )
+            console.log("family Data", familyData)
+            familyData = this.sortDataBasedOnMemberId(
+                familyData || [],
+                this.memberId,
+            )
+            const familyContainer = document.querySelector(
+                ".family-members-container",
+            )
+            if (familyContainer) {
+                familyContainer
+                    .querySelectorAll(".edit-family-member-container")
+                    .forEach((row) => row.remove())
+                familyData.forEach((element) => {
+                    familyContainer.appendChild(this.getFamilyMemberRow(element))
+                })
+                return
+            }
+            const FamilyMemberWrapper = document.querySelector(
+                ".family-member-grid-wrapper",
+            )
+            if (!FamilyMemberWrapper) {
+                console.error("Family member list container was not found")
+                return
+            }
+            FamilyMemberWrapper.innerHTML = ""
+            familyData.forEach((element) => {
+                let singleFamily = this.getSingleFamilyData(element)
+                FamilyMemberWrapper.appendChild(singleFamily)
+            })
+        } finally {
+            if (spinner) spinner.style.display = "none"
+        }
     }
 
     // Sorts the data array to move the target member ID to the front
@@ -179,6 +203,82 @@ class FamilyMember {
         return familyMemberContainer
     }
 
+    // Builds one row for the redesigned family list.
+    // Parent and student rows use Edit. An invite with no createdOn uses Delete.
+    getFamilyMemberRow(data) {
+        const memberType = this.getMemberType(data)
+        const isInvited = memberType == "invited"
+        const accountType = String(data.accountType || "").toLowerCase()
+        var $this = this
+        const row = this.creEl("div", "edit-family-member-container")
+
+        let detailsClass = "family-member-details"
+        let pillClass = "family-member-pill"
+        let pillText = "Parent"
+        if (isInvited) {
+            // Class name matches the Webflow markup, including its spelling.
+            detailsClass = "delete-family-member-conatiner"
+            pillClass = "account-not-created-pill"
+            pillText = "account not created"
+        } else if (accountType == "student") {
+            detailsClass = "edit-student-container"
+            pillClass = "student-pill"
+            pillText = "student"
+        } else if (accountType != "parent") {
+            pillText = data.accountType || ""
+        }
+
+        const details = this.creEl("div", detailsClass)
+        const nameContainer = this.creEl("div", "family-member-name-container")
+        const name = this.creEl("p", "family-member-name")
+        name.textContent = [data.firstName, data.lastName]
+            .filter(Boolean)
+            .join(" ")
+        const pill = this.creEl("p", pillClass)
+        pill.textContent = pillText
+        nameContainer.appendChild(name)
+        nameContainer.appendChild(pill)
+
+        const email = this.creEl("p", "family-member-email")
+        email.textContent = data.email || ""
+        details.appendChild(nameContainer)
+        details.appendChild(email)
+
+        const createdOn = this.creEl("p", "family-member-creation-date")
+        if (data.createdOn) {
+            createdOn.textContent = "Created on: " + this.convertDate(data.createdOn)
+        }
+        row.appendChild(details)
+        row.appendChild(createdOn)
+
+        if (this.accountType == "parent" || this.memberId == data.memberId) {
+            const buttonClass = isInvited
+                ? "main-button transparent-red edit-btn new-edit delete-btn w-button"
+                : "main-button transparent-red edit-btn new-edit w-button"
+            const actionButton = this.creEl("a", buttonClass)
+            actionButton.href = "#"
+            actionButton.textContent = isInvited ? "Delete" : "Edit"
+            actionButton.addEventListener("click", function (event) {
+                event.preventDefault()
+                $this.$editMemberData = data
+                if (!isInvited) {
+                    $this.updateSuppData(data)
+                    const addFamilyMemberEditModals = document.querySelector(
+                        ".add-family-member-edit-modal",
+                    )
+                    if (!addFamilyMemberEditModals) return
+                    addFamilyMemberEditModals.classList.add("show")
+                    addFamilyMemberEditModals.style.display = "flex"
+                } else {
+                    actionButton.innerHTML = "Processing..."
+                    $this.deleteInvitedMember(data)
+                }
+            })
+            row.appendChild(actionButton)
+        }
+        return row
+    }
+
     // Updates form fields with student data for supplementary program purchase
     updateSuppData(data) {
         var studentFirstName = document.getElementById("Student-First-Name")
@@ -230,7 +330,7 @@ class FamilyMember {
             let addFamilyMember = document.getElementById(
                 "add-family-member-btn",
             )
-            addFamilyMember.style.display = "none"
+            if (addFamilyMember) addFamilyMember.style.display = "none"
         }
     }
     // Closes the specified modal by removing show class and hiding it
