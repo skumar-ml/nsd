@@ -466,8 +466,9 @@ class BriefsUpsellModal {
     buildSelectedBriefSummaryFragment() {
         const fragment = document.createDocumentFragment()
         const format = this.extractBriefFormat(this.selectedBriefEvent.title)
-        const freeBriefName = `NSD Briefs 2025-2026 (${format})`
-        const paidBriefName = `NSD Briefs 2026-2027 (${format})`
+        // Display the current (2026-2027) and next (2027-2028) brief seasons in order details
+        const freeBriefName = `NSD Briefs 2026-2027 (${format})`
+        const paidBriefName = `NSD Briefs 2027-2028 (${format})`
 
         const headingContainer = creEl("div", "horizontal-div supp-program")
         const headingLabel = creEl("p", "dm-sans bold-700")
