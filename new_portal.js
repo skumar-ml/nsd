@@ -93,6 +93,8 @@ class NSDPortal {
         "past-program-row",
         ".past-program-flex-wrapper",
       ),
+      programTabs: grab(tabsShell, "program-tabs", ".camp-tabs-wrapper"),
+      programTabLink: grab(tabsShell, "program-tab-link", ".camp-program-tab"),
       campTopic: grab(campInfo, "camp-topic", null),
       invoiceRow: grab(campInfo, "invoice-row", null),
       invoiceLink: grab(campInfo, "invoice-link", null),
@@ -891,9 +893,6 @@ class NSDPortal {
           Webflow.require("tabs").redraw()
         }
 
-        // Initialize nested program tabs for the first (active) student tab
-        this.initializeNestedProgramTabs(0)
-
         // Use MutationObserver to watch for tab changes
         this.setupTabObserver()
 
@@ -937,16 +936,6 @@ class NSDPortal {
             }
           }
 
-          // Check for program tab changes within nested tabs
-          const activeProgramTab = document.querySelector(
-            ".program-tab-content .w-tab-link.w--current",
-          )
-          if (activeProgramTab) {
-            // Re-initialize lightbox when program tab changes
-            setTimeout(() => {
-              this.initiateLightbox()
-            }, 150)
-          }
         }
       })
     })
@@ -962,46 +951,10 @@ class NSDPortal {
   onStudentTabChange(studentIndex) {
     console.log("Student tab changed to index:", studentIndex)
 
-    // Initialize nested program tabs for this student
+    // Program tabs are plain JS-toggled buttons, so only lightbox needs re-init
     setTimeout(() => {
-      this.initializeNestedProgramTabs(studentIndex)
       this.initiateLightbox()
     }, 200)
-  }
-
-  // Initialize nested program tabs for a specific student
-  initializeNestedProgramTabs(studentIndex) {
-    // Find the student tab pane
-    const studentTabPane = document.querySelector(
-      `#w-tabs-1-data-w-pane-${studentIndex}`,
-    )
-    if (!studentTabPane) {
-      console.warn(`Student tab pane not found for index ${studentIndex}`)
-      return
-    }
-
-    // Find the nested program tabs container within this student tab pane
-    const nestedTabsContainer =
-      studentTabPane.querySelector(".portal-tab.w-tabs")
-    if (!nestedTabsContainer) {
-      console.warn(
-        `Nested program tabs container not found for student index ${studentIndex}`,
-      )
-      return
-    }
-
-    // Re-initialize Webflow tabs for the nested container
-    if (typeof Webflow !== "undefined" && Webflow.require("tabs")) {
-      try {
-        // Force Webflow to re-initialize the nested tabs
-        Webflow.require("tabs").redraw()
-        console.log(
-          `Nested program tabs initialized for student index ${studentIndex}`,
-        )
-      } catch (error) {
-        console.error("Error initializing nested program tabs:", error)
-      }
-    }
   }
 
   // Clone the Webflow tab shell and fill it with one tab per student
@@ -1132,152 +1085,98 @@ class NSDPortal {
     )
     tabPane.innerHTML = ""
 
-    const programTabs = this.createProgramTabsContainer(
-      studentData.sessions,
-      studentIndex,
-    )
-    if (programTabs) tabPane.appendChild(programTabs)
+    this.renderProgramTabs(tabPane, studentData.sessions, studentIndex)
 
     return tabPane
   }
 
-  // Create nested program tabs container for a student's sessions
-  createProgramTabsContainer(sessions, studentIndex) {
-    const tabsDiv = document.createElement("div")
-    tabsDiv.className = "portal-tab w-tabs"
-    tabsDiv.setAttribute("data-current", "Tab 1")
-    tabsDiv.setAttribute("data-easing", "ease")
-    tabsDiv.setAttribute("data-duration-in", "300")
-    tabsDiv.setAttribute("data-duration-out", "100")
-
-    const tabMenu = document.createElement("div")
-    tabMenu.className = "camp-tabs-wrapper w-tab-menu"
-    tabMenu.setAttribute("data-portal", "program-tabs")
-    tabMenu.setAttribute("role", "tablist")
-
-    const tabContent = document.createElement("div")
-    tabContent.className = "w-tab-content program-tab-content"
-
-    // Filter out past sessions and programDetailId 21(NSD Merch / Care Package program) - they should only show in past program card
+  // Program tabs for one student pane. The Webflow markup is plain: a
+  // .camp-tabs-wrapper holding .camp-program-tab links, and one
+  // .camp-info-wrapper. We clone one camp-info per program and show only the
+  // selected one by toggling .hide. No Webflow Tabs component is involved.
+  renderProgramTabs(tabPane, sessions, studentIndex) {
+    // Past sessions and programDetailId 21 (Merch / Care Package) get no tab
     const sessionsToShow = sessions.filter(
       (s) => s.sessionType !== "past" && s.programDetail?.programDetailId != 21,
     )
 
-    // Hide the program tab strip unless there are multiple current/future
-    // programs to switch between. An empty camp-tabs-wrapper still has border/
-    // padding from Webflow CSS, which shows as a blank bar (e.g. past-only).
-    if (sessionsToShow.length < 2) {
-      tabMenu.style.display = "none"
-    }
-
-    // Create tabs for each program/session (only current/future)
-    sessionsToShow.forEach((session, sessionIndex) => {
-      const programTabIndex = sessionIndex + 1
-      const isActive = sessionIndex === 0 ? "w--current" : ""
-      const isTabActive = sessionIndex === 0 ? "w--tab-active" : ""
-
-      // Create program tab button
-      const programTabButton = this.createProgramTabButton(
-        session,
-        programTabIndex,
-        isActive,
-        studentIndex,
-        sessionIndex,
-      )
-      tabMenu.appendChild(programTabButton)
-
-      // Create program tab pane
-      const programTabPane = this.createProgramTabPane(
-        session,
-        programTabIndex,
-        isTabActive,
-        studentIndex,
-        sessionIndex,
-      )
-      tabContent.appendChild(programTabPane)
-    })
-
-    // If no current/future sessions, show the cloned past-programs card
+    // Nothing current: show the past-program card on its own
     if (sessionsToShow.length === 0) {
       const pastSessions = sessions.filter((s) => s.sessionType === "past")
       if (pastSessions.length > 0) {
         const pastProgramCard = this.buildPastProgramCard(pastSessions[0])
-        if (pastProgramCard) tabContent.appendChild(pastProgramCard)
+        if (pastProgramCard) tabPane.appendChild(pastProgramCard)
       }
+      return
     }
 
-    tabsDiv.appendChild(tabMenu)
-    tabsDiv.appendChild(tabContent)
+    if (!this.tpl.campInfo) {
+      console.warn("camp-info-wrapper template missing; pane left empty")
+      return
+    }
 
-    return tabsDiv
+    const strip = this.cloneTemplate("programTabs")
+    const linkTemplate = this.tpl.programTabLink
+    const canSwitch = Boolean(strip && linkTemplate)
+    if (!canSwitch) {
+      console.warn(
+        "Program tab strip/link template missing; showing first program only",
+      )
+    }
+    if (strip) strip.innerHTML = ""
+
+    const visibleSessions = canSwitch
+      ? sessionsToShow
+      : sessionsToShow.slice(0, 1)
+    const links = []
+    const panels = []
+
+    const select = (index) => {
+      links.forEach((link, i) => {
+        link.classList.toggle("w--current", i === index)
+        link.setAttribute("aria-selected", i === index ? "true" : "false")
+      })
+      panels.forEach((panel, i) => panel.classList.toggle("hide", i !== index))
+      this.initiateLightbox()
+    }
+
+    visibleSessions.forEach((session, index) => {
+      panels.push(this.createProgramPanel(session))
+
+      if (!canSwitch) return
+
+      const link = this.cloneTemplate("programTabLink")
+      link.textContent = session.programDetail?.programName || "Program"
+      link.setAttribute("href", "#")
+      link.addEventListener("click", (e) => {
+        e.preventDefault()
+        select(index)
+      })
+      links.push(link)
+      strip.appendChild(link)
+    })
+
+    if (canSwitch) {
+      // Hide the strip unless there are several programs to switch between
+      strip.style.display = visibleSessions.length < 2 ? "none" : ""
+      tabPane.appendChild(strip)
+    }
+    panels.forEach((panel) => tabPane.appendChild(panel))
+
+    select(0)
   }
 
-  // Create program tab button
-  createProgramTabButton(
-    session,
-    tabIndex,
-    isActive,
-    studentIndex,
-    sessionIndex,
-  ) {
-    const button = document.createElement("a")
-    const programName = session.programDetail?.programName || "Program"
-    button.href = `#w-tabs-${studentIndex + 2}-data-w-pane-${sessionIndex}`
-    button.className = `camp-program-tab w-tab-link ${isActive}`
-    button.textContent = programName
-    button.setAttribute("data-w-tab", `Tab ${tabIndex}`)
-    button.setAttribute(
-      "id",
-      `w-tabs-${studentIndex + 2}-data-w-tab-${sessionIndex}`,
-    )
-    button.setAttribute("role", "tab")
-    button.setAttribute(
-      "aria-controls",
-      `w-tabs-${studentIndex + 2}-data-w-pane-${sessionIndex}`,
-    )
-    button.setAttribute("aria-selected", sessionIndex === 0 ? "true" : "false")
-    button.setAttribute("tabindex", sessionIndex === 0 ? "0" : "-1")
-    return button
-  }
-
-  // Create program tab pane
-  createProgramTabPane(
-    session,
-    tabIndex,
-    isTabActive,
-    studentIndex,
-    sessionIndex,
-  ) {
-    const tabPane = document.createElement("div")
-    tabPane.className = `w-tab-pane ${isTabActive}`
-    tabPane.setAttribute("data-w-tab", `Tab ${tabIndex}`)
-    tabPane.setAttribute(
-      "id",
-      `w-tabs-${studentIndex + 2}-data-w-pane-${sessionIndex}`,
-    )
-    tabPane.setAttribute("role", "tabpanel")
-    tabPane.setAttribute(
-      "aria-labelledby",
-      `w-tabs-${studentIndex + 2}-data-w-tab-${sessionIndex}`,
-    )
-
-    // Get invoice data for this session
+  // One cloned .camp-info-wrapper filled with a single program's data
+  createProgramPanel(session) {
     const paymentId =
       session.studentDetail?.uniqueIdentification || session.paymentId
     const sessionInvoices = this.invoiceData.find(
       (i) => i.paymentId === paymentId,
     )
 
-    // Clone the Webflow camp-info block and fill it in
-    const campInfoWrapper = this.cloneTemplate("campInfo")
-    if (campInfoWrapper) {
-      this.populateCampInfo(campInfoWrapper, session, sessionInvoices)
-      tabPane.appendChild(campInfoWrapper)
-    } else {
-      console.warn("camp-info-wrapper template missing; pane left empty")
-    }
-
-    return tabPane
+    const campInfo = this.cloneTemplate("campInfo")
+    this.populateCampInfo(campInfo, session, sessionInvoices)
+    return campInfo
   }
 
   // ---------------------------------------------------------------------------
