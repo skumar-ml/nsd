@@ -1,7 +1,7 @@
 /*
 Purpose: Loader for the family member grid that fetches household profiles, sorts them, and wires edit actions.
 
-Brief Logic: Fetches family member data from API endpoint and sorts it with current member first. On the redesigned page, renders Parent, student, and account-not-created rows. Edit and delete still use the existing modal and APIs.
+Brief Logic: Fetches family member data from API endpoint and sorts it with current member first. On the redesigned page, renders Parent, student, and account-not-created rows. Edit and delete still use the existing modal and APIs. Add sends addParentEmail with the member login token.
 
 Are there any dependent JS files: nsd-auth.js (Bearer token for protected API)
 */
@@ -15,6 +15,7 @@ class FamilyMember {
         this.accountType = data.accountType
         this.displayFamilyMember()
         this.handleEditMember()
+        this.bindAddFamilyForm()
     }
     // Fetches data from a protected API endpoint (sends Memberstack Bearer token)
     async fetchData(baseUrl, endpoint) {
@@ -315,6 +316,144 @@ class FamilyMember {
         }
     }
 
+    // Stops the modal's own submit and sends addParentEmail with the login token.
+    bindAddFamilyForm() {
+        const modal = document.getElementById("add-family-member-modal")
+        if (!modal || modal.dataset.addFamilyBound === "true") return
+        modal.dataset.addFamilyBound = "true"
+        var $this = this
+        modal.addEventListener(
+            "click",
+            function (event) {
+                const button = event.target.closest("a, button, input")
+                if (!button || !modal.contains(button)) return
+                const label = (button.value || button.textContent || "")
+                    .replace(/\s+/g, " ")
+                    .trim()
+                    .toLowerCase()
+                if (label !== "submit") return
+                event.preventDefault()
+                event.stopPropagation()
+                $this.submitAddFamilyMember(modal, button)
+            },
+            true,
+        )
+    }
+    // Reads a modal input by its label, id, or name. Falls back to field order.
+    addFamilyField(modal, kind) {
+        const inputs = Array.from(modal.querySelectorAll("input")).filter(
+            function (input) {
+                const type = (input.type || "text").toLowerCase()
+                return (
+                    type !== "hidden" &&
+                    type !== "submit" &&
+                    type !== "button" &&
+                    type !== "checkbox"
+                )
+            },
+        )
+        const keys =
+            kind === "email"
+                ? ["email"]
+                : kind === "last"
+                  ? ["last name", "last-name", "lastname"]
+                  : ["first name", "first-name", "firstname"]
+        for (let i = 0; i < inputs.length; i++) {
+            const input = inputs[i]
+            const label =
+                input.labels && input.labels[0] ? input.labels[0].textContent : ""
+            const blob = [
+                input.id,
+                input.name,
+                input.placeholder,
+                label,
+                input.getAttribute("aria-label") || "",
+            ]
+                .join(" ")
+                .toLowerCase()
+            if (kind === "email" && (input.type || "").toLowerCase() === "email") {
+                return input
+            }
+            if (keys.some(function (key) { return blob.indexOf(key) !== -1 })) {
+                return input
+            }
+        }
+        if (kind === "first") return inputs[0] || null
+        if (kind === "last") return inputs[1] || null
+        return inputs[2] || null
+    }
+    async submitAddFamilyMember(modal, button) {
+        if (this.$addFamilyPending) return
+        const firstInput = this.addFamilyField(modal, "first")
+        const lastInput = this.addFamilyField(modal, "last")
+        const emailInput = this.addFamilyField(modal, "email")
+        const firstName = firstInput ? firstInput.value.trim() : ""
+        const lastName = lastInput ? lastInput.value.trim() : ""
+        const emailId = emailInput ? emailInput.value.trim() : ""
+        if (!firstName || !lastName || !emailId) {
+            alert("Enter first name, last name, and email")
+            return
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailId)) {
+            alert("Enter a valid email")
+            return
+        }
+        const originalLabel = button.innerHTML || button.value
+        this.$addFamilyPending = true
+        button.classList.add("disabled")
+        button.style.pointerEvents = "none"
+        if (button.tagName === "INPUT") button.value = "Processing..."
+        else button.innerHTML = "Processing..."
+        var $this = this
+        try {
+            if (!window.NSDAuth || !window.NSDAuth.authFetch) {
+                throw new Error("Login token is not available")
+            }
+            const response = await NSDAuth.authFetch(
+                this.authApiBase + "/addParentEmail",
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        firstName: firstName,
+                        lastName: lastName,
+                        emailId: emailId,
+                        memberId: this.memberId,
+                    }),
+                },
+            )
+            const responseText = await response.text()
+            let message = responseText
+            try {
+                const parsed = JSON.parse(responseText)
+                if (typeof parsed === "string") message = parsed
+                else if (parsed && (parsed.message || parsed.error)) {
+                    message = parsed.message || parsed.error
+                }
+            } catch (error) {
+                message = responseText
+            }
+            if (!response.ok) {
+                alert(message || "Unable to add family member")
+                return
+            }
+            if (firstInput) firstInput.value = ""
+            if (lastInput) lastInput.value = ""
+            if (emailInput) emailInput.value = ""
+            this.closeModal(modal)
+            alert(message || "Family member added")
+            this.displayFamilyMember()
+        } catch (error) {
+            console.error("addParentEmail failed:", error)
+            alert("Unable to add family member")
+        } finally {
+            $this.$addFamilyPending = false
+            button.classList.remove("disabled")
+            button.style.pointerEvents = "auto"
+            if (button.tagName === "INPUT") button.value = originalLabel
+            else button.innerHTML = originalLabel
+        }
+    }
     // Sets up event handlers for editing member information and manages add family member button visibility
     handleEditMember() {
         var $this = this
