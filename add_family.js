@@ -339,48 +339,76 @@ class FamilyMember {
             true,
         )
     }
-    // Reads a modal input by its label, id, or name. Falls back to field order.
-    addFamilyField(modal, kind) {
-        const inputs = Array.from(modal.querySelectorAll("input")).filter(
-            function (input) {
-                const type = (input.type || "text").toLowerCase()
-                return (
-                    type !== "hidden" &&
-                    type !== "submit" &&
-                    type !== "button" &&
-                    type !== "checkbox"
-                )
-            },
-        )
-        const keys =
-            kind === "email"
-                ? ["email"]
-                : kind === "last"
-                  ? ["last name", "last-name", "lastname"]
-                  : ["first name", "first-name", "firstname"]
-        for (let i = 0; i < inputs.length; i++) {
-            const input = inputs[i]
-            const label =
-                input.labels && input.labels[0] ? input.labels[0].textContent : ""
-            const blob = [
+    // Text inputs in the add modal, excluding buttons.
+    addFamilyInputs(modal) {
+        return Array.from(modal.querySelectorAll("input")).filter(function (input) {
+            const type = (input.type || "text").toLowerCase()
+            return (
+                type !== "hidden" &&
+                type !== "submit" &&
+                type !== "button" &&
+                type !== "checkbox"
+            )
+        })
+    }
+    // Short label next to one input. Ignores a label that wraps the whole form.
+    addFamilyLabel(input) {
+        let text = ""
+        if (input.labels && input.labels[0]) {
+            text = input.labels[0].textContent || ""
+        }
+        if (!text.trim() || text.trim().length > 40) {
+            const prev = input.previousElementSibling
+            if (prev) text = prev.textContent || ""
+        }
+        if (!text.trim() || text.trim().length > 40) {
+            const parent = input.parentElement
+            const label = parent
+                ? parent.querySelector("label")
+                : null
+            if (label && !label.contains(input)) text = label.textContent || ""
+        }
+        if (!text.trim() || text.trim().length > 40) {
+            text = [
                 input.id,
                 input.name,
                 input.placeholder,
-                label,
                 input.getAttribute("aria-label") || "",
-            ]
-                .join(" ")
-                .toLowerCase()
-            if (kind === "email" && (input.type || "").toLowerCase() === "email") {
-                return input
-            }
-            if (keys.some(function (key) { return blob.indexOf(key) !== -1 })) {
-                return input
-            }
+            ].join(" ")
         }
-        if (kind === "first") return inputs[0] || null
-        if (kind === "last") return inputs[1] || null
-        return inputs[2] || null
+        return text.replace(/\s+/g, " ").trim().toLowerCase()
+    }
+    // Reads First Name, Last Name, or Email. Email prefers the box that holds an address.
+    addFamilyField(modal, kind) {
+        const inputs = this.addFamilyInputs(modal)
+        const emailLike = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+        const emailInput =
+            inputs.find(function (input) {
+                return emailLike.test(input.value.trim())
+            }) ||
+            inputs.find(function (input) {
+                return (input.type || "").toLowerCase() === "email"
+            }) ||
+            inputs.find(function (input) {
+                const label = this.addFamilyLabel(input)
+                return (
+                    label === "email" ||
+                    label === "email address" ||
+                    label === "e-mail"
+                )
+            }, this) ||
+            inputs[2] ||
+            null
+        if (kind === "email") return emailInput
+        const named = inputs.filter(function (input) {
+            return input !== emailInput
+        })
+        const want = kind === "last" ? "last name" : "first name"
+        const byLabel = named.find(function (input) {
+            return this.addFamilyLabel(input).indexOf(want) === 0
+        }, this)
+        if (byLabel) return byLabel
+        return kind === "last" ? named[1] || null : named[0] || null
     }
     async submitAddFamilyMember(modal, button) {
         if (this.$addFamilyPending) return
