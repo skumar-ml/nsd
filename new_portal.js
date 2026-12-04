@@ -204,26 +204,18 @@ class NSDPortal {
       return sessions
     }
 
-    console.log(
-      "Transforming API response, studentData length:",
-      apiResponse.studentData.length,
-    )
 
     // Process each student in studentData array
     apiResponse.studentData.forEach((studentObj, studentIndex) => {
       const studentName = Object.keys(studentObj)[0]
       const studentData = studentObj[studentName]
 
-      console.log(`Processing student ${studentIndex + 1}: ${studentName}`)
 
       // Process currentSession
       if (
         studentData.currentSession &&
         Array.isArray(studentData.currentSession)
       ) {
-        console.log(
-          `  - Found ${studentData.currentSession.length} current sessions`,
-        )
         studentData.currentSession.forEach((session, sessionIndex) => {
           if (session && session.programDetail && session.studentDetail) {
             sessions.push({
@@ -231,9 +223,6 @@ class NSDPortal {
               sessionType: "current",
               studentKey: studentName,
             })
-            console.log(
-              `    Added current session ${sessionIndex + 1}: ${session.programDetail.programName}`,
-            )
           } else {
             console.warn(
               `    Skipping invalid current session ${sessionIndex + 1}`,
@@ -247,9 +236,6 @@ class NSDPortal {
         studentData.futureSession &&
         Array.isArray(studentData.futureSession)
       ) {
-        console.log(
-          `  - Found ${studentData.futureSession.length} future sessions`,
-        )
         studentData.futureSession.forEach((session, sessionIndex) => {
           if (session && session.programDetail && session.studentDetail) {
             sessions.push({
@@ -257,9 +243,6 @@ class NSDPortal {
               sessionType: "future",
               studentKey: studentName,
             })
-            console.log(
-              `    Added future session ${sessionIndex + 1}: ${session.programDetail.programName}`,
-            )
           } else {
             console.warn(
               `    Skipping invalid future session ${sessionIndex + 1}`,
@@ -270,7 +253,6 @@ class NSDPortal {
 
       // Process pastSession
       if (studentData.pastSession && Array.isArray(studentData.pastSession)) {
-        console.log(`  - Found ${studentData.pastSession.length} past sessions`)
         studentData.pastSession.forEach((session, sessionIndex) => {
           if (session && session.programDetail && session.studentDetail) {
             sessions.push({
@@ -278,9 +260,6 @@ class NSDPortal {
               sessionType: "past",
               studentKey: studentName,
             })
-            console.log(
-              `    Added past session ${sessionIndex + 1}: ${session.programDetail.programName}`,
-            )
           } else {
             console.warn(
               `    Skipping invalid past session ${sessionIndex + 1}`,
@@ -290,7 +269,6 @@ class NSDPortal {
       }
     })
 
-    console.log(`Total sessions transformed: ${sessions.length}`)
     return sessions
   }
 
@@ -304,7 +282,6 @@ class NSDPortal {
     if (nsdPortal) nsdPortal.style.display = "none"
 
     try {
-      console.log("Step-1: Fetching portal details")
       // Fetch portal details
       let apiResponse = await this.fetchData(
         this.portalApiBase,
@@ -315,28 +292,21 @@ class NSDPortal {
         apiResponse = { studentData: [], brief: [] }
       }
 
-      console.log("Step-2: Transforming API response")
       // Transform and store sessions
       this.allSessions = this.transformApiResponse(apiResponse)
-      console.log("Transformed sessions:", this.allSessions.length)
 
-      console.log("Step-3: Fetching invoice data")
       // Fetch invoice data
       this.invoiceData =
         (await this.fetchData(
           this.portalApiBase,
           `/getInvoiceList/${this.webflowMemberId}/current`,
         )) || []
-      console.log("Invoice data:", this.invoiceData)
 
-      console.log("Step-4: Extracting briefs data")
       // Extract briefs data
       const briefsData = apiResponse.brief || []
 
       // Class enrollments (for online classes tab): used alongside brief/camp logic
-      console.log("Step-5: Checking class enrollments")
       const hasClassEnrollments = await this.checkClassEnrollments()
-      console.log("Class enrollments:", hasClassEnrollments)
       this.setOnlineClassTabVisibility(hasClassEnrollments)
       if (hasClassEnrollments) {
         this.renderClassesTab()
@@ -348,12 +318,10 @@ class NSDPortal {
         : []
 
       // Hide or show free/paid resources (brief + camp + online-classes conditions)
-      console.log("Step-6: Hiding or showing free/paid resources")
       this.hidePortalData(studentData, briefsData, hasClassEnrollments)
       this.autoSelectPortalTab()
 
       // Handle briefs
-      console.log("Step-7: Handling briefs")
       if (briefsData.length > 0 && typeof BriefManager !== "undefined") {
         new BriefManager(briefsData, {
           webflowMemberId: this.webflowMemberId,
@@ -372,13 +340,11 @@ class NSDPortal {
       }
 
       // Render portal
-      console.log("Step-8: Rendering portal")
       this.renderPortal()
       this.updateHeading()
     } catch (error) {
       console.error("Error loading portal data:", error)
     } finally {
-      console.log("Step-9: Finalizing portal data")
       if (spinner) spinner.style.display = "none"
       if (spinner3) spinner3.style.display = "none"
       if (nsdPortal) nsdPortal.style.display = "block"
@@ -436,16 +402,11 @@ class NSDPortal {
   // Returns true if member has class enrollments (for online classes tab). Logs memberId and response.
   async checkClassEnrollments() {
     try {
-      console.log(
-        "Checking class enrollments for member:",
-        this.webflowMemberId,
-      )
       const endpoint = `/getOnlineClassPortalDetails/${this.webflowMemberId}`
       const enrollmentData = await this.fetchData(
         this.portalApiBase,
         endpoint,
       )
-      console.log("Class enrollments response:", enrollmentData)
       this.classPortalData = enrollmentData
       this.classStudents = this.normalizeClassStudentData(enrollmentData)
       return this.hasClassEnrollmentsData(enrollmentData)
@@ -833,7 +794,6 @@ class NSDPortal {
       return
     }
 
-    console.log("Rendering portal with", this.allSessions.length, "sessions")
 
     // Group sessions by student
     const studentsMap = this.groupSessionsByStudent()
@@ -905,7 +865,6 @@ class NSDPortal {
         // Attach event handlers to invoice payment links
         this.attachInvoicePaymentHandlers()
 
-        console.log("Webflow tabs initialized successfully")
       } catch (error) {
         console.error("Error initializing Webflow tabs:", error)
       }
@@ -949,7 +908,6 @@ class NSDPortal {
 
   // Handle student tab change event
   onStudentTabChange(studentIndex) {
-    console.log("Student tab changed to index:", studentIndex)
 
     // Program tabs are plain JS-toggled buttons, so only lightbox needs re-init
     setTimeout(() => {
@@ -1772,7 +1730,6 @@ class NSDPortal {
     xhr.onload = function () {
       try {
         const responseText = JSON.parse(xhr.responseText)
-        console.log("responseText", responseText)
         if (responseText.success) {
           if (span) {
             span.innerHTML = `<div class='dm-sans opacity-70'>${link_title}</div>`
@@ -1926,7 +1883,6 @@ class NSDPortal {
         try {
           el.lightbox = new IframeLightbox(el, {
             onClosed: function () {
-              console.log("Iframe closed")
             },
             scrolling: true,
           })
@@ -2036,7 +1992,6 @@ class NSDPortal {
 
   // Method to refresh/update portal data
   async refreshPortalData() {
-    console.log("Refreshing portal data...")
     await this.loadPortalData()
   }
 }
