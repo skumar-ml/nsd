@@ -422,6 +422,11 @@ class FamilyMember {
             alert("Enter first name, last name, and email")
             return
         }
+        const namePattern = /^[\p{L}]+(?:[ '\-][\p{L}]+)*$/u
+        if (!namePattern.test(firstName) || !namePattern.test(lastName)) {
+            alert("Enter a valid first and last name")
+            return
+        }
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailId)) {
             alert("Enter a valid email")
             return
