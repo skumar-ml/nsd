@@ -39,9 +39,12 @@ class FamilyMember {
         }
     }
     // Keeps Webflow template rows out of the visible list.
+    // Templates share .family-member-row-template with live rows; data-member-template marks originals.
     hideRowTemplates() {
         document
-            .querySelectorAll(".family-member-row-template")
+            .querySelectorAll(
+                ".family-member-row-template[data-member-template]",
+            )
             .forEach(function (template) {
                 template.style.display = "none"
             })
@@ -49,12 +52,7 @@ class FamilyMember {
     // Removes previously rendered live rows; leaves templates in place.
     clearLiveFamilyRows(familyContainer) {
         Array.from(familyContainer.children).forEach(function (child) {
-            if (
-                child.classList.contains("family-member-row-template") ||
-                child.hasAttribute("data-member-template")
-            ) {
-                return
-            }
+            if (child.hasAttribute("data-member-template")) return
             child.remove()
         })
     }
@@ -151,9 +149,8 @@ class FamilyMember {
         var $this = this
 
         const row = template.cloneNode(true)
-        row.classList.remove("family-member-row-template", "hide")
+        row.classList.remove("hide")
         row.removeAttribute("data-member-template")
-        row.classList.add("edit-family-member-container")
         row.style.display = ""
         row.querySelectorAll("[id]").forEach(function (el) {
             el.removeAttribute("id")
