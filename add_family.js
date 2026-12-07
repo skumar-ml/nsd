@@ -65,7 +65,7 @@ class FamilyMember {
             ".family-members-container",
         )
         if (spinner) spinner.style.display = "block"
-        if (familyContainer) familyContainer.style.display = "none"
+        if (familyContainer) familyContainer.classList.add("hide")
         try {
             var familyData = await this.fetchData(
                 this.authApiBase,
@@ -88,7 +88,7 @@ class FamilyMember {
             })
         } finally {
             if (spinner) spinner.style.display = "none"
-            if (familyContainer) familyContainer.style.display = ""
+            if (familyContainer) familyContainer.classList.remove("hide")
         }
     }
 
