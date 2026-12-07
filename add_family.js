@@ -27,6 +27,7 @@ class FamilyMember {
             const normalizedEndpoint = String(endpoint).replace(/^\/+/, "")
             const response = await NSDAuth.authFetch(
                 `${baseUrl}/${normalizedEndpoint}`,
+                { cache: "no-store" },
             )
             if (!response.ok) {
                 throw new Error("Network response was not ok")
@@ -593,28 +594,46 @@ class FamilyMember {
             $this.resetEditMemberBtn()
         }
     }
-    // Deletes an invited member from the system via API call
-    deleteInvitedMember(memberData) {
-        var $this = this
-        var xhr = new XMLHttpRequest()
-        var $this = this
-        xhr.open(
-            "DELETE",
-            this.authApiBase + "/deleteInvitedMember/" + memberData.email,
-            true,
-        )
-        xhr.withCredentials = false
-        NSDAuth.authorizeXhr(xhr)
-            .then(function () {
-                xhr.send()
-            })
-            .catch(function (err) {
-                console.error("deleteInvitedMember auth failed:", err)
-            })
-        xhr.onload = function () {
-            let responseText = JSON.parse(xhr.responseText)
-            console.log(xhr.responseText, responseText)
-            $this.displayFamilyMember()
+    // Deletes an invited member from the system via API call, then refreshes the list.
+    async deleteInvitedMember(memberData) {
+        if (!memberData || !memberData.email) return
+        if (this.$deleteFamilyPending) return
+        this.$deleteFamilyPending = true
+        try {
+            if (!window.NSDAuth || !window.NSDAuth.authFetch) {
+                throw new Error("Login token is not available")
+            }
+            const response = await NSDAuth.authFetch(
+                this.authApiBase +
+                    "/deleteInvitedMember/" +
+                    encodeURIComponent(memberData.email),
+                {
+                    method: "DELETE",
+                    cache: "no-store",
+                },
+            )
+            const responseText = await response.text()
+            let message = responseText
+            try {
+                const parsed = JSON.parse(responseText)
+                if (typeof parsed === "string") message = parsed
+                else if (parsed && (parsed.message || parsed.error)) {
+                    message = parsed.message || parsed.error
+                }
+                console.log(responseText, parsed)
+            } catch (error) {
+                console.log(responseText)
+            }
+            if (!response.ok) {
+                alert(message || "Unable to delete family member")
+                return
+            }
+            await this.displayFamilyMember()
+        } catch (error) {
+            console.error("deleteInvitedMember failed:", error)
+            alert("Unable to delete family member")
+        } finally {
+            this.$deleteFamilyPending = false
         }
     }
 }
