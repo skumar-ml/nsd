@@ -152,9 +152,7 @@ class FamilyMember {
         row.classList.remove("hide")
         row.removeAttribute("data-member-template")
         row.style.display = ""
-        row.querySelectorAll("[id]").forEach(function (el) {
-            el.removeAttribute("id")
-        })
+        // Keep Webflow w-node-* ids so grid placement CSS still applies to clones.
 
         const name = row.querySelector(".family-member-name")
         if (name) {
@@ -182,13 +180,14 @@ class FamilyMember {
 
         const createdOn = row.querySelector(".family-member-creation-date")
         if (createdOn) {
+            // Keep the date node in the grid. Hiding it with display:none collapses the row.
             if (data.createdOn) {
                 createdOn.textContent =
                     "Created on: " + this.convertDate(data.createdOn)
-                createdOn.style.display = ""
+                createdOn.style.visibility = ""
             } else {
                 createdOn.textContent = ""
-                createdOn.style.display = "none"
+                createdOn.style.visibility = "hidden"
             }
         }
 
