@@ -61,7 +61,11 @@ class FamilyMember {
     // Clones the matching Webflow template for each member into .family-members-container.
     async displayFamilyMember() {
         var spinner = document.getElementById("half-circle-spinner")
+        const familyContainer = document.querySelector(
+            ".family-members-container",
+        )
         if (spinner) spinner.style.display = "block"
+        if (familyContainer) familyContainer.style.display = "none"
         try {
             var familyData = await this.fetchData(
                 this.authApiBase,
@@ -71,9 +75,6 @@ class FamilyMember {
             familyData = this.sortDataBasedOnMemberId(
                 familyData || [],
                 this.memberId,
-            )
-            const familyContainer = document.querySelector(
-                ".family-members-container",
             )
             if (!familyContainer) {
                 console.error("Family member list container was not found")
@@ -87,6 +88,7 @@ class FamilyMember {
             })
         } finally {
             if (spinner) spinner.style.display = "none"
+            if (familyContainer) familyContainer.style.display = ""
         }
     }
 
