@@ -1,7 +1,7 @@
 /*
 Purpose: Loader for the family member grid that fetches household profiles, sorts them, and wires edit actions.
 
-Brief Logic: Fetches family member data from API endpoint and sorts it with current member first. Clones Webflow row templates (parent, student, invited) into .family-members-container. Edit and delete use the existing modals and APIs. Add sends addParentEmail with the member login token.
+Brief Logic: On DOMContentLoaded, reads Memberstack and starts FamilyMember. Fetches family data, clones Webflow row templates into .family-members-container, and wires add/edit/delete modals plus APIs. Add sends addParentEmail with the member login token.
 
 Are there any dependent JS files: nsd-auth.js (Bearer token for protected API)
 */
@@ -15,6 +15,7 @@ class FamilyMember {
         this.authApiBase = AUTH_API_BASE
         this.accountType = data.accountType
         this.hideRowTemplates()
+        this.bindFamilyModals()
         this.bindDeleteConfirmModal()
         this.displayFamilyMember()
         this.handleEditMember()
@@ -479,12 +480,14 @@ class FamilyMember {
     handleEditMember() {
         var $this = this
         const editMemberBtn = document.getElementById("editMemberBtn")
-        editMemberBtn.addEventListener("click", function () {
-            editMemberBtn.innerHTML = "Processing..."
-            editMemberBtn.classList.add("disabled")
-            editMemberBtn.style.pointerEvents = "none"
-            $this.editMemberInfo($this.$editMemberData)
-        })
+        if (editMemberBtn) {
+            editMemberBtn.addEventListener("click", function () {
+                editMemberBtn.innerHTML = "Processing..."
+                editMemberBtn.classList.add("disabled")
+                editMemberBtn.style.pointerEvents = "none"
+                $this.editMemberInfo($this.$editMemberData)
+            })
+        }
         //only parent can invite the member
         if ($this.accountType != "parent") {
             let addFamilyMember = document.getElementById(
@@ -492,6 +495,39 @@ class FamilyMember {
             )
             if (addFamilyMember) addFamilyMember.style.display = "none"
         }
+    }
+    // Opens the add modal and closes add/edit/delete modals from Webflow close links.
+    bindFamilyModals() {
+        if (this.$familyModalsBound) return
+        this.$familyModalsBound = true
+        var $this = this
+        const addFamilyMemberModal = document.getElementById(
+            "add-family-member-modal",
+        )
+        const addFamilyMemberButton = document.getElementById(
+            "add-family-member-btn",
+        )
+        if (addFamilyMemberButton && addFamilyMemberModal) {
+            addFamilyMemberButton.addEventListener("click", function (event) {
+                event.preventDefault()
+                addFamilyMemberModal.classList.add("show")
+                addFamilyMemberModal.style.display = "flex"
+            })
+        }
+        document
+            .querySelectorAll(".upsell-close-link")
+            .forEach(function (closeLink) {
+                closeLink.addEventListener("click", function (event) {
+                    event.preventDefault()
+                    $this.closeModal(addFamilyMemberModal)
+                    document
+                        .querySelectorAll(".add-family-member-edit-modal")
+                        .forEach(function (modal) {
+                            $this.closeModal(modal)
+                        })
+                    $this.closeDeleteConfirmModal()
+                })
+            })
     }
     // Closes the specified modal by removing show class and hiding it
     closeModal(modal) {
@@ -586,3 +622,27 @@ class FamilyMember {
         }
     }
 }
+
+// Reads Memberstack from localStorage and starts the family member page.
+function getFamilyMemberstackData() {
+    try {
+        const raw = localStorage.getItem("memberstack")
+        if (!raw) return null
+        return JSON.parse(raw)
+    } catch (error) {
+        console.error("Unable to parse memberstack data:", error)
+        return null
+    }
+}
+
+document.addEventListener("DOMContentLoaded", function () {
+    const memberstackData = getFamilyMemberstackData()
+    if (!memberstackData || !memberstackData.information) {
+        console.error("Memberstack data is required for family members")
+        return
+    }
+    new FamilyMember({
+        memberId: memberstackData.information.id,
+        accountType: memberstackData.information["account-type"],
+    })
+})
