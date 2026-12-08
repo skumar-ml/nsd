@@ -1207,7 +1207,9 @@ const setupTrialClassForms = async () => {
         btn.addEventListener("click", (e) => {
             e.preventDefault()
             const firstCard = document.getElementById("first-radio-tab")
-            if (firstCard) selectRadioCard(firstCard)
+            if (!firstCard) return
+            selectRadioCard(firstCard)
+            firstCard.scrollIntoView({ behavior: "smooth", block: "center" })
         })
     })
     bindTabSectionTrigger(".tc_form-done-new .tc_button-blue-rounded", 2)
