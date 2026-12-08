@@ -1202,8 +1202,14 @@ const setupTrialClassForms = async () => {
     )
     // Interview card CTA opens placement interview tab
     bindTabSectionTrigger(".tc_interview-card .tc_button-blue", 2)
-    // Back to discovery link opens first tab
-    bindTabSectionTrigger("#back-discovery-tab", 0)
+    // Back to discovery link selects the first radio tab
+    document.querySelectorAll("#back-discovery-tab").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+            e.preventDefault()
+            const firstCard = document.getElementById("first-radio-tab")
+            if (firstCard) selectRadioCard(firstCard)
+        })
+    })
     bindTabSectionTrigger(".tc_form-done-new .tc_button-blue-rounded", 2)
 
     // Trial class slot grid elements
