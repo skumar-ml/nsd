@@ -1,18 +1,22 @@
 /*
 Purpose: Loader for the family member grid that fetches household profiles, sorts them, and wires edit actions.
 
-Brief Logic: Fetches family member data from API endpoint and sorts it with current member first. On the redesigned page, renders Parent, student, and account-not-created rows. Edit and delete still use the existing modal and APIs. Add sends addParentEmail with the member login token.
+Brief Logic: On DOMContentLoaded, reads Memberstack and starts FamilyMember. Fetches family data, clones Webflow row templates into .family-members-container, and wires add/edit/delete modals plus APIs. Add sends addParentEmail with the member login token.
 
 Are there any dependent JS files: nsd-auth.js (Bearer token for protected API)
 */
 var AUTH_API_BASE = window.NSD_API.AUTH_API_BASE
 class FamilyMember {
     $editMemberData = []
+    $pendingDeleteMember = null
     // Initializes the FamilyMember instance with provided data and sets up family member display
     constructor(data) {
         this.memberId = data.memberId
         this.authApiBase = AUTH_API_BASE
         this.accountType = data.accountType
+        this.hideRowTemplates()
+        this.bindFamilyModals()
+        this.bindDeleteConfirmModal()
         this.displayFamilyMember()
         this.handleEditMember()
         this.bindAddFamilyForm()
@@ -23,6 +27,7 @@ class FamilyMember {
             const normalizedEndpoint = String(endpoint).replace(/^\/+/, "")
             const response = await NSDAuth.authFetch(
                 `${baseUrl}/${normalizedEndpoint}`,
+                { cache: "no-store" },
             )
             if (!response.ok) {
                 throw new Error("Network response was not ok")
@@ -34,28 +39,33 @@ class FamilyMember {
             throw error
         }
     }
-    /**
-     * Creates a DOM element with optional class and id attributes
-     * @param name - HTML element name
-     * @param className - HTML element class attribute
-     * @param idName - HTML element id attribute
-     */
-    creEl(name, className, idName) {
-        var el = document.createElement(name)
-        if (className) {
-            el.className = className
-        }
-        if (idName) {
-            el.setAttribute("id", idName)
-        }
-        return el
+    // Keeps Webflow template rows out of the visible list.
+    // Templates share .family-member-row-template with live rows; data-member-template marks originals.
+    hideRowTemplates() {
+        document
+            .querySelectorAll(
+                ".family-member-row-template[data-member-template]",
+            )
+            .forEach(function (template) {
+                template.style.display = "none"
+            })
+    }
+    // Removes previously rendered live rows; leaves templates in place.
+    clearLiveFamilyRows(familyContainer) {
+        Array.from(familyContainer.children).forEach(function (child) {
+            if (child.hasAttribute("data-member-template")) return
+            child.remove()
+        })
     }
     // Fetches and displays all family member data sorted with current member first.
-    // The redesigned page renders rows inside .family-members-container.
-    // A page that still uses .family-member-grid-wrapper keeps the previous cards.
+    // Clones the matching Webflow template for each member into .family-members-container.
     async displayFamilyMember() {
         var spinner = document.getElementById("half-circle-spinner")
+        const familyContainer = document.querySelector(
+            ".family-members-container",
+        )
         if (spinner) spinner.style.display = "block"
+        if (familyContainer) familyContainer.classList.add("hide")
         try {
             var familyData = await this.fetchData(
                 this.authApiBase,
@@ -66,32 +76,19 @@ class FamilyMember {
                 familyData || [],
                 this.memberId,
             )
-            const familyContainer = document.querySelector(
-                ".family-members-container",
-            )
-            if (familyContainer) {
-                familyContainer
-                    .querySelectorAll(".edit-family-member-container")
-                    .forEach((row) => row.remove())
-                familyData.forEach((element) => {
-                    familyContainer.appendChild(this.getFamilyMemberRow(element))
-                })
-                return
-            }
-            const FamilyMemberWrapper = document.querySelector(
-                ".family-member-grid-wrapper",
-            )
-            if (!FamilyMemberWrapper) {
+            if (!familyContainer) {
                 console.error("Family member list container was not found")
                 return
             }
-            FamilyMemberWrapper.innerHTML = ""
+            this.hideRowTemplates()
+            this.clearLiveFamilyRows(familyContainer)
             familyData.forEach((element) => {
-                let singleFamily = this.getSingleFamilyData(element)
-                FamilyMemberWrapper.appendChild(singleFamily)
+                const row = this.getFamilyMemberRow(element)
+                if (row) familyContainer.appendChild(row)
             })
         } finally {
             if (spinner) spinner.style.display = "none"
+            if (familyContainer) familyContainer.classList.remove("hide")
         }
     }
 
@@ -126,158 +123,149 @@ class FamilyMember {
         }
         return memberType
     }
-    // Creates and returns a DOM element representing a single family member card
-    getSingleFamilyData(data) {
+    // Picks parent, student, or invited Webflow template for one member.
+    getRowTemplateKey(data) {
         const memberType = this.getMemberType(data)
-        var $this = this
-        const familyMemberContainer = this.creEl(
-            "div",
-            "family-member-vertical-flex-container",
-        )
-
-        const nameParagraph = this.creEl("p", "dm-sans bold-text")
-        nameParagraph.innerHTML = data.firstName + " " + data.lastName + "<br>"
-        familyMemberContainer.appendChild(nameParagraph)
-
-        const emailLink = this.creEl("a")
-        emailLink.href = "#"
-        emailLink.classList.add("any-link")
-        const emailParagraph = this.creEl("p", "dm-sans")
-        emailParagraph.textContent = data.email
-        emailLink.appendChild(emailParagraph)
-        familyMemberContainer.appendChild(emailLink)
-
-        const roleParagraph = this.creEl("p", "dm-sans italics")
-        roleParagraph.innerHTML =
-            memberType != "invited"
-                ? data.accountType
-                : "Invited member" + "<br>"
-        familyMemberContainer.appendChild(roleParagraph)
-
-        const accountNotCreatedClass = !data.memberId
-            ? "account-not-created"
-            : ""
-        const createdOnParagraph = this.creEl(
-            "p",
-            "dm-sans " + accountNotCreatedClass,
-        )
-        createdOnParagraph.textContent =
-            memberType == "sign-up"
-                ? "Created On - " + this.convertDate(data.createdOn)
-                : "Account not created yet"
-        familyMemberContainer.appendChild(createdOnParagraph)
-
-        if (this.accountType == "parent" || this.memberId == data.memberId) {
-            const btn_color =
-                memberType != "invited" ? "transparent-red" : "red"
-            const editButton = this.creEl(
-                "a",
-                "main-button " + btn_color + " edit-btn w-button",
-            )
-            editButton.href = "#"
-            editButton.textContent = memberType != "invited" ? "Edit" : "Delete"
-            editButton.addEventListener("click", function (event) {
-                $this.$editMemberData = data
-                if (memberType != "invited") {
-                    $this.updateSuppData(data)
-                    const addFamilyMemberEditModals = document.querySelector(
-                        ".add-family-member-edit-modal",
-                    )
-                    addFamilyMemberEditModals.classList.add("show")
-                    addFamilyMemberEditModals.style.display = "flex"
-                } else {
-                    editButton.innerHTML = "Processing..."
-                    $this.deleteInvitedMember(data)
-                    event.preventDefault()
-                }
-            })
-            familyMemberContainer.appendChild(editButton)
-        } else {
-            let emptyEl = this.creEl(
-                "a",
-                "main-button transparent-red edit-btn w-button visibility-hidden",
-            )
-            emptyEl.innerHTML = "&nbsp"
-            familyMemberContainer.appendChild(emptyEl)
-        }
-        // return the constructed element to parent container
-        return familyMemberContainer
+        if (memberType == "invited") return "invited"
+        const accountType = String(data.accountType || "").toLowerCase()
+        if (accountType == "student") return "student"
+        return "parent"
     }
-
-    // Builds one row for the redesigned family list.
+    getRowTemplate(data) {
+        const key = this.getRowTemplateKey(data)
+        return document.querySelector(
+            '.family-member-row-template[data-member-template="' + key + '"]',
+        )
+    }
+    // Clones a Webflow template row and fills it with member data.
     // Parent and student rows use Edit. An invite with no createdOn uses Delete.
     getFamilyMemberRow(data) {
+        const template = this.getRowTemplate(data)
+        if (!template) {
+            console.error("Family member row template was not found")
+            return null
+        }
         const memberType = this.getMemberType(data)
         const isInvited = memberType == "invited"
-        const accountType = String(data.accountType || "").toLowerCase()
+        const canManage =
+            this.accountType == "parent" || this.memberId == data.memberId
         var $this = this
-        const row = this.creEl("div", "edit-family-member-container")
 
-        let detailsClass = "family-member-details"
-        let pillClass = "family-member-pill"
-        let pillText = "Parent"
-        if (isInvited) {
-            // Class name matches the Webflow markup, including its spelling.
-            detailsClass = "delete-family-member-conatiner"
-            pillClass = "account-not-created-pill"
-            pillText = "account not created"
-        } else if (accountType == "student") {
-            detailsClass = "edit-student-container"
-            pillClass = "student-pill"
-            pillText = "student"
-        } else if (accountType != "parent") {
-            pillText = data.accountType || ""
+        const row = template.cloneNode(true)
+        row.classList.remove("hide")
+        row.removeAttribute("data-member-template")
+        row.style.display = ""
+        // Keep Webflow w-node-* ids so grid placement CSS still applies to clones.
+
+        const name = row.querySelector(".family-member-name")
+        if (name) {
+            name.textContent = [data.firstName, data.lastName]
+                .filter(Boolean)
+                .join(" ")
         }
 
-        const details = this.creEl("div", detailsClass)
-        const nameContainer = this.creEl("div", "family-member-name-container")
-        const name = this.creEl("p", "family-member-name")
-        name.textContent = [data.firstName, data.lastName]
-            .filter(Boolean)
-            .join(" ")
-        const pill = this.creEl("p", pillClass)
-        pill.textContent = pillText
-        nameContainer.appendChild(name)
-        nameContainer.appendChild(pill)
+        const email = row.querySelector(".family-member-email")
+        if (email) email.textContent = data.email || ""
 
-        const email = this.creEl("p", "family-member-email")
-        email.textContent = data.email || ""
-        details.appendChild(nameContainer)
-        details.appendChild(email)
-
-        const createdOn = this.creEl("p", "family-member-creation-date")
-        if (data.createdOn) {
-            createdOn.textContent = "Created on: " + this.convertDate(data.createdOn)
+        const pill = row.querySelector(
+            ".family-member-pill, .student-pill, .account-not-created-pill",
+        )
+        if (pill && !isInvited) {
+            const accountType = String(data.accountType || "").toLowerCase()
+            if (accountType == "student") {
+                pill.textContent = "student"
+            } else if (accountType == "parent") {
+                pill.textContent = "Parent"
+            } else if (data.accountType) {
+                pill.textContent = data.accountType
+            }
         }
-        row.appendChild(details)
-        row.appendChild(createdOn)
 
-        if (this.accountType == "parent" || this.memberId == data.memberId) {
-            const buttonClass = isInvited
-                ? "main-button transparent-red edit-btn new-edit delete-btn w-button"
-                : "main-button transparent-red edit-btn new-edit w-button"
-            const actionButton = this.creEl("a", buttonClass)
-            actionButton.href = "#"
-            actionButton.textContent = isInvited ? "Delete" : "Edit"
-            actionButton.addEventListener("click", function (event) {
-                event.preventDefault()
-                $this.$editMemberData = data
-                if (!isInvited) {
-                    $this.updateSuppData(data)
-                    const addFamilyMemberEditModals = document.querySelector(
-                        ".add-family-member-edit-modal",
-                    )
-                    if (!addFamilyMemberEditModals) return
-                    addFamilyMemberEditModals.classList.add("show")
-                    addFamilyMemberEditModals.style.display = "flex"
-                } else {
-                    actionButton.innerHTML = "Processing..."
-                    $this.deleteInvitedMember(data)
-                }
-            })
-            row.appendChild(actionButton)
+        const createdOn = row.querySelector(".family-member-creation-date")
+        if (createdOn) {
+            // Keep the date node in the grid. Hiding it with display:none collapses the row.
+            if (data.createdOn) {
+                createdOn.textContent =
+                    "Created on: " + this.convertDate(data.createdOn)
+                createdOn.style.visibility = ""
+            } else {
+                createdOn.textContent = ""
+                createdOn.style.visibility = "hidden"
+            }
         }
+
+        const actionButton = row.querySelector(".edit-btn, .delete-btn, a.new-edit")
+        if (!canManage) {
+            if (actionButton) actionButton.style.display = "none"
+            return row
+        }
+        if (!actionButton) return row
+
+        actionButton.addEventListener("click", function (event) {
+            event.preventDefault()
+            event.stopPropagation()
+            $this.$editMemberData = data
+            if (!isInvited) {
+                $this.updateSuppData(data)
+                const addFamilyMemberEditModals = document.querySelector(
+                    ".add-family-member-edit-modal",
+                )
+                if (!addFamilyMemberEditModals) return
+                addFamilyMemberEditModals.classList.add("show")
+                addFamilyMemberEditModals.style.display = "flex"
+                return
+            }
+            $this.openDeleteConfirmModal(data)
+        })
         return row
+    }
+    // Opens the Webflow delete confirmation dialog for an invited member.
+    openDeleteConfirmModal(data) {
+        this.$pendingDeleteMember = data
+        const modal = document.querySelector(".delete-family-member-modal")
+        if (!modal) {
+            this.deleteInvitedMember(data)
+            return
+        }
+        modal.classList.add("show")
+        if (typeof modal.showModal === "function" && !modal.open) {
+            modal.showModal()
+        } else {
+            modal.style.display = "flex"
+        }
+    }
+    closeDeleteConfirmModal() {
+        const modal = document.querySelector(".delete-family-member-modal")
+        this.$pendingDeleteMember = null
+        if (!modal) return
+        modal.classList.remove("show")
+        if (typeof modal.close === "function" && modal.open) {
+            modal.close()
+        }
+        modal.style.display = "none"
+    }
+    // Yes confirms deleteInvitedMember. No closes the dialog.
+    bindDeleteConfirmModal() {
+        const modal = document.querySelector(".delete-family-member-modal")
+        if (!modal || modal.dataset.deleteFamilyBound === "true") return
+        modal.dataset.deleteFamilyBound = "true"
+        var $this = this
+        const yesBtn = modal.querySelector(".delete-pop-up-yes")
+        const noBtn = modal.querySelector(".delete-pop-up-no")
+        if (yesBtn) {
+            yesBtn.addEventListener("click", function (event) {
+                event.preventDefault()
+                const memberData = $this.$pendingDeleteMember
+                $this.closeDeleteConfirmModal()
+                if (memberData) $this.deleteInvitedMember(memberData)
+            })
+        }
+        if (noBtn) {
+            noBtn.addEventListener("click", function (event) {
+                event.preventDefault()
+                $this.closeDeleteConfirmModal()
+            })
+        }
     }
 
     // Updates form fields with student data for supplementary program purchase
@@ -491,12 +479,14 @@ class FamilyMember {
     handleEditMember() {
         var $this = this
         const editMemberBtn = document.getElementById("editMemberBtn")
-        editMemberBtn.addEventListener("click", function () {
-            editMemberBtn.innerHTML = "Processing..."
-            editMemberBtn.classList.add("disabled")
-            editMemberBtn.style.pointerEvents = "none"
-            $this.editMemberInfo($this.$editMemberData)
-        })
+        if (editMemberBtn) {
+            editMemberBtn.addEventListener("click", function () {
+                editMemberBtn.innerHTML = "Processing..."
+                editMemberBtn.classList.add("disabled")
+                editMemberBtn.style.pointerEvents = "none"
+                $this.editMemberInfo($this.$editMemberData)
+            })
+        }
         //only parent can invite the member
         if ($this.accountType != "parent") {
             let addFamilyMember = document.getElementById(
@@ -504,6 +494,39 @@ class FamilyMember {
             )
             if (addFamilyMember) addFamilyMember.style.display = "none"
         }
+    }
+    // Opens the add modal and closes add/edit/delete modals from Webflow close links.
+    bindFamilyModals() {
+        if (this.$familyModalsBound) return
+        this.$familyModalsBound = true
+        var $this = this
+        const addFamilyMemberModal = document.getElementById(
+            "add-family-member-modal",
+        )
+        const addFamilyMemberButton = document.getElementById(
+            "add-family-member-btn",
+        )
+        if (addFamilyMemberButton && addFamilyMemberModal) {
+            addFamilyMemberButton.addEventListener("click", function (event) {
+                event.preventDefault()
+                addFamilyMemberModal.classList.add("show")
+                addFamilyMemberModal.style.display = "flex"
+            })
+        }
+        document
+            .querySelectorAll(".upsell-close-link")
+            .forEach(function (closeLink) {
+                closeLink.addEventListener("click", function (event) {
+                    event.preventDefault()
+                    $this.closeModal(addFamilyMemberModal)
+                    document
+                        .querySelectorAll(".add-family-member-edit-modal")
+                        .forEach(function (modal) {
+                            $this.closeModal(modal)
+                        })
+                    $this.closeDeleteConfirmModal()
+                })
+            })
     }
     // Closes the specified modal by removing show class and hiding it
     closeModal(modal) {
@@ -573,28 +596,70 @@ class FamilyMember {
             $this.resetEditMemberBtn()
         }
     }
-    // Deletes an invited member from the system via API call
-    deleteInvitedMember(memberData) {
-        var $this = this
-        var xhr = new XMLHttpRequest()
-        var $this = this
-        xhr.open(
-            "DELETE",
-            this.authApiBase + "/deleteInvitedMember/" + memberData.email,
-            true,
-        )
-        xhr.withCredentials = false
-        NSDAuth.authorizeXhr(xhr)
-            .then(function () {
-                xhr.send()
-            })
-            .catch(function (err) {
-                console.error("deleteInvitedMember auth failed:", err)
-            })
-        xhr.onload = function () {
-            let responseText = JSON.parse(xhr.responseText)
-            console.log(xhr.responseText, responseText)
-            $this.displayFamilyMember()
+    // Deletes an invited member from the system via API call, then refreshes the list.
+    async deleteInvitedMember(memberData) {
+        if (!memberData || !memberData.email) return
+        if (this.$deleteFamilyPending) return
+        this.$deleteFamilyPending = true
+        try {
+            if (!window.NSDAuth || !window.NSDAuth.authFetch) {
+                throw new Error("Login token is not available")
+            }
+            const response = await NSDAuth.authFetch(
+                this.authApiBase +
+                    "/deleteInvitedMember/" +
+                    encodeURIComponent(memberData.email),
+                {
+                    method: "DELETE",
+                    cache: "no-store",
+                },
+            )
+            const responseText = await response.text()
+            let message = responseText
+            try {
+                const parsed = JSON.parse(responseText)
+                if (typeof parsed === "string") message = parsed
+                else if (parsed && (parsed.message || parsed.error)) {
+                    message = parsed.message || parsed.error
+                }
+                console.log(responseText, parsed)
+            } catch (error) {
+                console.log(responseText)
+            }
+            if (!response.ok) {
+                alert(message || "Unable to delete family member")
+                return
+            }
+            await this.displayFamilyMember()
+        } catch (error) {
+            console.error("deleteInvitedMember failed:", error)
+            alert("Unable to delete family member")
+        } finally {
+            this.$deleteFamilyPending = false
         }
     }
 }
+
+// Reads Memberstack from localStorage and starts the family member page.
+function getFamilyMemberstackData() {
+    try {
+        const raw = localStorage.getItem("memberstack")
+        if (!raw) return null
+        return JSON.parse(raw)
+    } catch (error) {
+        console.error("Unable to parse memberstack data:", error)
+        return null
+    }
+}
+
+document.addEventListener("DOMContentLoaded", function () {
+    const memberstackData = getFamilyMemberstackData()
+    if (!memberstackData || !memberstackData.information) {
+        console.error("Memberstack data is required for family members")
+        return
+    }
+    new FamilyMember({
+        memberId: memberstackData.information.id,
+        accountType: memberstackData.information["account-type"],
+    })
+})
