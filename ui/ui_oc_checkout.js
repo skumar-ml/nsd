@@ -487,11 +487,12 @@ document.addEventListener("DOMContentLoaded", async function () {
   var accountEmail = sessionMember.email || ""
 
   var memberData = {
-    name: firstName + " " + lastName,
-    email: accountEmail.toLocaleLowerCase(),
+    name: (firstName + " " + lastName).trim(),
+    email: String(accountEmail || "").toLocaleLowerCase(),
     programId: parseInt(programDetailId, 10),
     programCategoryId: parseInt(programCategoryId, 10),
     memberId: webflowMemberId,
+    accountType: sessionMember.accountType || "",
     productType:
       product === "online_class"
         ? "online_class"

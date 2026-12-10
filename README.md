@@ -44,7 +44,9 @@ Protected backend endpoints require a Memberstack JWT. Load `nsd-auth.js` in the
 
 While a page still loads Memberstack 1.0, the same helpers fall back to the header `getAuthToken()` function, `MemberStack.getToken()`, and `localStorage.memberstack`.
 
-Feature scripts call `NSDAuth.authFetch(...)` or `NSDAuth.authorizeXhr(xhr)` before `send()`. Family, checkout, and registration scripts read member data through `NSDAuth.getMember()`.
+Feature scripts call `NSDAuth.authFetch(...)` or `NSDAuth.authorizeXhr(xhr)` before `send()`. Family, checkout, and registration scripts read member data through `NSDAuth.getMember()`. `NSDAuth.resolveMemberId(id)` keeps the Memberstack member id from the page embed and uses the session id when the embed omitted it.
+
+Family rows and profile forms treat a member with `createdOn` as signed up, including members that have no CMS `itemId`. Student grade stays visible from Mongo `grade` data.
 
 **Left unauthenticated (public by design):** `checkMemberExist` / signup, online-class catalog, trial-class funnel, and `getBriefDetails` (briefs catalog).
 

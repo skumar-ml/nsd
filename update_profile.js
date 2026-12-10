@@ -9,13 +9,28 @@ var AUTH_API_BASE = window.NSD_API.AUTH_API_BASE
 class updateMember {
     $editMemberData = []
     constructor(data) {
-        this.memberId = data.memberId
-        setTimeout(() => {
-            this.getMemberData()
-        }, 2000)
+        this.memberId = data && data.memberId
         this.handleEditMember()
         this.handleUpdateProfileBtn()
         this.attachEditProfileValidation()
+        this.start()
+    }
+    /**
+     * Load the Mongo profile for this Memberstack member.
+     * Uses the page member id, or the current session id when the page omitted it.
+     */
+    async start() {
+        if (
+            !this.memberId &&
+            window.NSDAuth &&
+            typeof window.NSDAuth.resolveMemberId === "function"
+        ) {
+            this.memberId = await window.NSDAuth.resolveMemberId("")
+        }
+        var $this = this
+        setTimeout(function () {
+            $this.getMemberData()
+        }, 2000)
     }
     // Get API data with the help of endpoint (protected: Memberstack Bearer token)
     async fetchData(endpoint) {
@@ -41,11 +56,18 @@ class updateMember {
         //spinner.style.display = "block";
         update_profile.forEach((el) => (el.style.display = "none"))
         // Preferred route from current API list.
+        if (!this.memberId) {
+            return $this.$editMemberData
+        }
         $this.$editMemberData = await this.fetchData(
             AUTH_API_BASE + "/getItemId/" + this.memberId,
         )
         console.log("itemIdData", $this.$editMemberData)
-        if ($this.$editMemberData) {
+        // Show profile actions for a Mongo member even when CMS itemId is missing.
+        if (
+            $this.$editMemberData &&
+            ($this.$editMemberData.id || $this.$editMemberData.memberId)
+        ) {
             update_profile.forEach((el) => (el.style.display = "block"))
         }
         //spinner.style.display = "none";
@@ -86,30 +108,33 @@ class updateMember {
         var parentPhone = document.getElementById("parent-phone")
         var studentSchool = document.getElementById("Student-School")
         var studentGender = document.getElementById("Student-Gender")
-        if (data.accountType == "parent") {
-            parentPhone.closest("div").classList.remove("hide")
-            studentGrade.closest("div").classList.add("hide")
-        } else {
-            parentPhone.closest("div").classList.add("hide")
-            studentGrade.closest("div").classList.remove("hide")
-            if (!data.itemId) {
+        // Grade stays visible for students that exist only in Mongo.
+        var accountType = String((data && data.accountType) || "").toLowerCase()
+        if (accountType == "parent") {
+            if (parentPhone && parentPhone.closest("div")) {
+                parentPhone.closest("div").classList.remove("hide")
+            }
+            if (studentGrade && studentGrade.closest("div")) {
                 studentGrade.closest("div").classList.add("hide")
-            } else {
+            }
+        } else {
+            if (parentPhone && parentPhone.closest("div")) {
+                parentPhone.closest("div").classList.add("hide")
+            }
+            if (studentGrade && studentGrade.closest("div")) {
                 studentGrade.closest("div").classList.remove("hide")
             }
         }
 
         if (data != null) {
-            studentEmail.value = data.email
-            studentFirstName.value = data.firstName
-            studentLastName.value = data.lastName
+            if (studentEmail) studentEmail.value = data.email || ""
+            if (studentFirstName) studentFirstName.value = data.firstName || ""
+            if (studentLastName) studentLastName.value = data.lastName || ""
 
-            if (data.studentGrade) {
-                studentGrade.value = data.studentGrade
-            }
-            if (data.parentPhoneNumber) {
-                parentPhone.value = data.parentPhoneNumber
-            }
+            var grade = data.studentGrade || data.grade || ""
+            if (studentGrade && grade) studentGrade.value = grade
+            var phone = data.parentPhoneNumber || data.phoneNumber || ""
+            if (parentPhone && phone) parentPhone.value = phone
         }
         this.updateEditMemberBtnState()
     }

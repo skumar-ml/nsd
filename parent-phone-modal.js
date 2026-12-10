@@ -43,10 +43,6 @@ class ParentPhoneModal {
         // Always start hidden; only open when a parent is missing a phone.
         this.hideModal()
 
-        if (!this.memberId) {
-            console.error("[ParentPhoneModal] memberId is required")
-            return
-        }
         if (!this.container) {
             console.error(
                 "[ParentPhoneModal] Modal container not found:",
@@ -153,6 +149,18 @@ class ParentPhoneModal {
      */
     async init() {
         try {
+            // Page embeds pass the Memberstack member id. Fall back to the session.
+            if (
+                !this.memberId &&
+                window.NSDAuth &&
+                typeof window.NSDAuth.resolveMemberId === "function"
+            ) {
+                this.memberId = await window.NSDAuth.resolveMemberId("")
+            }
+            if (!this.memberId) {
+                console.error("[ParentPhoneModal] memberId is required")
+                return
+            }
             this.memberData = await this.fetchMemberProfile()
             if (this.shouldShowModal(this.memberData)) {
                 this.showModal()
@@ -167,11 +175,16 @@ class ParentPhoneModal {
      * @returns {Promise<object>}
      */
     async fetchMemberProfile() {
-        const headers = await this.authHeaders()
-        const response = await fetch(
-            AUTH_API_BASE + "/getItemId/" + encodeURIComponent(this.memberId),
-            { method: "GET", headers: headers },
-        )
+        const url =
+            AUTH_API_BASE + "/getItemId/" + encodeURIComponent(this.memberId)
+        // Prefer the shared helper so the 2.0 session token is attached.
+        const response =
+            window.NSDAuth && typeof window.NSDAuth.authFetch === "function"
+                ? await window.NSDAuth.authFetch(url, { method: "GET" })
+                : await fetch(url, {
+                      method: "GET",
+                      headers: await this.authHeaders(),
+                  })
         if (!response.ok) {
             throw new Error(
                 "getItemId failed: " + response.status + " " + response.statusText,
@@ -264,14 +277,26 @@ class ParentPhoneModal {
                 leadId: this.memberData.id,
                 newPhoneNo: phone,
             }
-            var headers = await this.authHeaders({
-                "Content-Type": "application/json",
-            })
-            var response = await fetch(AUTH_API_BASE + "/updateMemberStack", {
-                method: "POST",
-                headers: headers,
-                body: JSON.stringify(payload),
-            })
+            var response
+            if (window.NSDAuth && typeof window.NSDAuth.authFetch === "function") {
+                response = await window.NSDAuth.authFetch(
+                    AUTH_API_BASE + "/updateMemberStack",
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(payload),
+                    },
+                )
+            } else {
+                var headers = await this.authHeaders({
+                    "Content-Type": "application/json",
+                })
+                response = await fetch(AUTH_API_BASE + "/updateMemberStack", {
+                    method: "POST",
+                    headers: headers,
+                    body: JSON.stringify(payload),
+                })
+            }
 
             if (!response.ok) {
                 throw new Error(

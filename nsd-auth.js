@@ -167,6 +167,47 @@ Are there any dependent JS files: No (exposes window.NSDAuth)
     }
 
     /**
+     * Pause briefly while a 2.0 session cookie is restored.
+     * @param {number} ms
+     * @returns {Promise<void>}
+     */
+    function delay(ms) {
+        return new Promise(function (resolve) {
+            setTimeout(resolve, ms)
+        })
+    }
+
+    /**
+     * Read the Memberstack 2.0 session token.
+     * Retries when a logged-in member is present but the cookie is not ready yet.
+     * @param {object} client
+     * @returns {Promise<string>}
+     */
+    async function readMemberstack2Token(client) {
+        var token = client.getMemberCookie()
+        if (token) return token
+
+        var loggedIn = false
+        if (typeof client.getCurrentMember === "function") {
+            try {
+                var result = await client.getCurrentMember()
+                loggedIn = !!(result && result.data)
+            } catch (error) {
+                loggedIn = false
+            }
+        }
+        if (!loggedIn) return ""
+
+        // Session restore can lag the first protected request on page load.
+        for (var attempt = 0; attempt < 8; attempt++) {
+            await delay(150)
+            token = client.getMemberCookie()
+            if (token) return token
+        }
+        return ""
+    }
+
+    /**
      * Resolve the current member JWT.
      * Uses Memberstack 2.0 getMemberCookie() when that client is present.
      * Otherwise uses the site-header getAuthToken() helper or Memberstack 1.0.
@@ -176,7 +217,7 @@ Are there any dependent JS files: No (exposes window.NSDAuth)
         var client = await waitForMemberstack2(MEMBERSTACK_READY_TIMEOUT_MS)
         if (client && typeof client.getMemberCookie === "function") {
             // 2.0 stores the session JWT; getMemberCookie returns it or undefined.
-            var token2 = client.getMemberCookie()
+            var token2 = await readMemberstack2Token(client)
             if (token2) return token2
             throw new Error(
                 "NSDAuth: no Memberstack token available (is the member logged in?)",
@@ -199,6 +240,20 @@ Are there any dependent JS files: No (exposes window.NSDAuth)
         throw new Error(
             "NSDAuth: no Memberstack token available (is the member logged in?)",
         )
+    }
+
+    /**
+     * Resolve the Memberstack member id used by NSD APIs.
+     * A page-supplied id is already the Memberstack member id. When it is
+     * missing, use the current session member id.
+     * @param {string} [passedId]
+     * @returns {Promise<string>}
+     */
+    async function resolveMemberId(passedId) {
+        var id = String(passedId || "").trim()
+        if (id) return id
+        var member = await getMember()
+        return (member && member.id) || ""
     }
 
     /**
@@ -243,6 +298,9 @@ Are there any dependent JS files: No (exposes window.NSDAuth)
      * @returns {Promise<XMLHttpRequest>}
      */
     async function authorizeXhr(xhr) {
+        if (!xhr || typeof xhr.setRequestHeader !== "function") {
+            throw new Error("NSDAuth: XMLHttpRequest is required")
+        }
         const token = await getToken()
         xhr.setRequestHeader("Authorization", "Bearer " + token)
         return xhr
@@ -251,6 +309,7 @@ Are there any dependent JS files: No (exposes window.NSDAuth)
     global.NSDAuth = {
         getToken: getToken,
         getMember: getMember,
+        resolveMemberId: resolveMemberId,
         authHeaders: authHeaders,
         authFetch: authFetch,
         authorizeXhr: authorizeXhr,

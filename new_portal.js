@@ -33,6 +33,22 @@ class NSDPortal {
   }
 
   async init() {
+    // Portal identity is the Memberstack member id. Use the session when the page omitted it.
+    if (
+      !this.webflowMemberId &&
+      window.NSDAuth &&
+      typeof window.NSDAuth.resolveMemberId === "function"
+    ) {
+      this.webflowMemberId = await window.NSDAuth.resolveMemberId("")
+    }
+    if (
+      !this.accountEmail &&
+      window.NSDAuth &&
+      typeof window.NSDAuth.getMember === "function"
+    ) {
+      const member = await window.NSDAuth.getMember()
+      if (member && member.email) this.accountEmail = member.email
+    }
     this.cacheTemplates()
     await this.loadPortalData()
   }

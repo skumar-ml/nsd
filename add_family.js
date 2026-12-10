@@ -113,15 +113,15 @@ class FamilyMember {
             return `${month}/${day}/${year}`
         }
     }
-    // Determines the member type based on createdOn and itemId properties
+    /**
+     * Signed-up members have createdOn. Invites do not.
+     * CMS itemId is leftover data and is not used as signup state.
+     * @param {object} data
+     * @returns {string}
+     */
     getMemberType(data) {
-        let memberType = "sign-up"
-        if (!data.createdOn) {
-            memberType = "invited"
-        } else if (!data.itemId) {
-            memberType = "not-sign-up"
-        }
-        return memberType
+        if (!data || !data.createdOn) return "invited"
+        return "sign-up"
     }
     // Picks parent, student, or invited Webflow template for one member.
     getRowTemplateKey(data) {
@@ -148,7 +148,8 @@ class FamilyMember {
         const memberType = this.getMemberType(data)
         const isInvited = memberType == "invited"
         const canManage =
-            this.accountType == "parent" || this.memberId == data.memberId
+            String(this.accountType || "").toLowerCase() == "parent" ||
+            this.memberId == data.memberId
         var $this = this
 
         const row = template.cloneNode(true)
@@ -277,30 +278,33 @@ class FamilyMember {
         var parentPhone = document.getElementById("parent-phone")
         var studentSchool = document.getElementById("Student-School")
         var studentGender = document.getElementById("Student-Gender")
-        if (data.accountType == "parent") {
-            parentPhone.closest("div").classList.remove("hide")
-            studentGrade.closest("div").classList.add("hide")
-        } else {
-            parentPhone.closest("div").classList.add("hide")
-            studentGrade.closest("div").classList.remove("hide")
-            if (!data.itemId) {
+        // Grade and phone come from Mongo profile fields. CMS itemId is unused.
+        var accountType = String((data && data.accountType) || "").toLowerCase()
+        if (accountType == "parent") {
+            if (parentPhone && parentPhone.closest("div")) {
+                parentPhone.closest("div").classList.remove("hide")
+            }
+            if (studentGrade && studentGrade.closest("div")) {
                 studentGrade.closest("div").classList.add("hide")
-            } else {
+            }
+        } else {
+            if (parentPhone && parentPhone.closest("div")) {
+                parentPhone.closest("div").classList.add("hide")
+            }
+            if (studentGrade && studentGrade.closest("div")) {
                 studentGrade.closest("div").classList.remove("hide")
             }
         }
 
         if (data != null) {
-            studentEmail.value = data.email
-            studentFirstName.value = data.firstName
-            studentLastName.value = data.lastName
+            if (studentEmail) studentEmail.value = data.email || ""
+            if (studentFirstName) studentFirstName.value = data.firstName || ""
+            if (studentLastName) studentLastName.value = data.lastName || ""
 
-            if (data.studentGrade) {
-                studentGrade.value = data.studentGrade
-            }
-            if (data.parentPhoneNumber) {
-                parentPhone.value = data.parentPhoneNumber
-            }
+            var grade = data.studentGrade || data.grade || ""
+            if (studentGrade && grade) studentGrade.value = grade
+            var phone = data.parentPhoneNumber || data.phoneNumber || ""
+            if (parentPhone && phone) parentPhone.value = phone
         }
     }
 
@@ -488,7 +492,7 @@ class FamilyMember {
             })
         }
         //only parent can invite the member
-        if ($this.accountType != "parent") {
+        if (String($this.accountType || "").toLowerCase() != "parent") {
             let addFamilyMember = document.getElementById(
                 "add-family-member-btn",
             )
