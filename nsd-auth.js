@@ -1,29 +1,195 @@
 /*
 Purpose: Shared Memberstack auth helpers for NSD CDN scripts.
 
-Brief Logic: Obtains the logged-in member's JWT (via the Webflow-header
-getAuthToken() helper, or MemberStack.getToken() fallback) and attaches it as
-Authorization: Bearer <token> on fetch / XHR calls to protected backend APIs.
+Brief Logic: Reads the Memberstack 2.0 session token and current member,
+falls back to the Memberstack 1.0 client while the site still loads it,
+and attaches the JWT as Authorization: Bearer <token> on fetch / XHR
+calls to protected backend APIs.
 
 Load this script site-wide in Webflow BEFORE feature scripts that call AWS APIs.
-Depends on the Header custom-code getAuthToken() (or Memberstack 1.0 client).
+Depends on the Memberstack 2.0 DOM package (window.$memberstackDom), or the
+Memberstack 1.0 client while that package is not installed yet.
 
 Are there any dependent JS files: No (exposes window.NSDAuth)
 */
 ;(function (global) {
+    /** How long to wait for the Memberstack 2.0 client to appear. */
+    var MEMBERSTACK_READY_TIMEOUT_MS = 2500
+
     /**
-     * Resolve the current Memberstack 1.0 member JWT.
-     * Prefers the site-header getAuthToken(); falls back to MemberStack directly.
+     * Return the Memberstack 2.0 DOM client when it is already on the page.
+     * @returns {object|null}
+     */
+    function memberstack2Client() {
+        return global.$memberstackDom || null
+    }
+
+    /**
+     * Wait for Memberstack 2.0, or resolve null when the page is still on 1.0.
+     * A page that already has MemberStack and no 2.0 client is treated as 1.0
+     * immediately so current sessions are not delayed.
+     * @param {number} timeoutMs
+     * @returns {Promise<object|null>}
+     */
+    function waitForMemberstack2(timeoutMs) {
+        var existing = memberstack2Client()
+        if (existing) return Promise.resolve(existing)
+
+        // Current production pages load Memberstack 1.0 before this script runs.
+        if (global.MemberStack && !global.$memberstackReady) {
+            return Promise.resolve(null)
+        }
+
+        return new Promise(function (resolve) {
+            var settled = false
+
+            /**
+             * Resolve once, then stop listening for the ready event.
+             * @param {object|null} client
+             */
+            function finish(client) {
+                if (settled) return
+                settled = true
+                if (global.document) {
+                    global.document.removeEventListener(
+                        "memberstack.ready",
+                        onReady,
+                    )
+                }
+                resolve(client || memberstack2Client())
+            }
+
+            /** Memberstack 2.0 finished loading. */
+            function onReady() {
+                finish(memberstack2Client())
+            }
+
+            if (global.document) {
+                global.document.addEventListener("memberstack.ready", onReady)
+            }
+
+            var started = Date.now()
+            var timer = setInterval(function () {
+                if (memberstack2Client()) {
+                    clearInterval(timer)
+                    finish(memberstack2Client())
+                    return
+                }
+                // 1.0 appeared while waiting; use that client instead.
+                if (global.MemberStack && !global.$memberstackReady) {
+                    clearInterval(timer)
+                    finish(null)
+                    return
+                }
+                if (Date.now() - started >= timeoutMs) {
+                    clearInterval(timer)
+                    finish(null)
+                }
+            }, 50)
+        })
+    }
+
+    /**
+     * Read a custom field as a string. Missing values become "".
+     * @param {object} fields
+     * @param {string} key
+     * @returns {string}
+     */
+    function fieldValue(fields, key) {
+        if (!fields || fields[key] == null) return ""
+        return String(fields[key])
+    }
+
+    /**
+     * Normalize a Memberstack 2.0 member into the shape NSD scripts use.
+     * @param {object|null} member
+     * @returns {object|null}
+     */
+    function normalizeMemberstack2(member) {
+        if (!member) return null
+        var customFields = member.customFields || member.custom_fields || {}
+        var auth = member.auth || {}
+        return {
+            id: member.id || "",
+            email: String(auth.email || member.email || "").trim(),
+            firstName: fieldValue(customFields, "first-name"),
+            lastName: fieldValue(customFields, "last-name"),
+            accountType: fieldValue(customFields, "account-type"),
+            customFields: customFields,
+            loggedIn: true,
+            source: "memberstack-2",
+        }
+    }
+
+    /**
+     * Normalize the Memberstack 1.0 localStorage payload.
+     * @param {object|null} stored
+     * @returns {object|null}
+     */
+    function normalizeMemberstack1(stored) {
+        if (!stored || typeof stored !== "object") return null
+        var info = stored.information || {}
+        var id = info.id || stored.id || ""
+        if (!id && !stored.email) return null
+        return {
+            id: id,
+            email: String(stored.email || "").trim(),
+            firstName: info["first-name"] || "",
+            lastName: info["last-name"] || "",
+            accountType: info["account-type"] || "",
+            customFields: info,
+            loggedIn: true,
+            source: "memberstack-1",
+        }
+    }
+
+    /**
+     * Read the logged-in member from Memberstack 2.0, then from the 1.0 store.
+     * Returns null when nobody is logged in.
+     * @returns {Promise<object|null>}
+     */
+    async function getMember() {
+        var client = await waitForMemberstack2(MEMBERSTACK_READY_TIMEOUT_MS)
+        if (client && typeof client.getCurrentMember === "function") {
+            var result = await client.getCurrentMember()
+            return normalizeMemberstack2(result && result.data)
+        }
+
+        try {
+            var raw =
+                global.localStorage && global.localStorage.getItem("memberstack")
+            if (!raw) return null
+            return normalizeMemberstack1(JSON.parse(raw))
+        } catch (error) {
+            console.error("Unable to parse memberstack data:", error)
+            return null
+        }
+    }
+
+    /**
+     * Resolve the current member JWT.
+     * Uses Memberstack 2.0 getMemberCookie() when that client is present.
+     * Otherwise uses the site-header getAuthToken() helper or Memberstack 1.0.
      * @returns {Promise<string>}
      */
     async function getToken() {
-        // Webflow Header custom code defines getAuthToken() globally.
+        var client = await waitForMemberstack2(MEMBERSTACK_READY_TIMEOUT_MS)
+        if (client && typeof client.getMemberCookie === "function") {
+            // 2.0 stores the session JWT; getMemberCookie returns it or undefined.
+            var token2 = client.getMemberCookie()
+            if (token2) return token2
+            throw new Error(
+                "NSDAuth: no Memberstack token available (is the member logged in?)",
+            )
+        }
+
+        // Webflow Header custom code still defines the 1.0 getAuthToken().
         if (typeof global.getAuthToken === "function") {
             const token = await global.getAuthToken()
             if (token) return token
         }
 
-        // Fallback when the header helper is missing but Memberstack is loaded.
+        // Fallback when the header helper is missing but Memberstack 1.0 is loaded.
         if (global.MemberStack) {
             await global.MemberStack.onReady
             const token = await global.MemberStack.getToken()
@@ -84,6 +250,7 @@ Are there any dependent JS files: No (exposes window.NSDAuth)
 
     global.NSDAuth = {
         getToken: getToken,
+        getMember: getMember,
         authHeaders: authHeaders,
         authFetch: authFetch,
         authorizeXhr: authorizeXhr,

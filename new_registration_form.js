@@ -609,14 +609,20 @@ class NSDPortal {
   // Updates member first name in portal after profile update modal is closed
   updateMemberFirstName() {
     var elements = document.getElementsByClassName("ms-portal-exit")
-    var myFunctionNew = function () {
-      var memberstack = localStorage.getItem("memberstack")
-      var memberstackData = JSON.parse(memberstack)
-      var firstName = memberstackData.information["first-name"]
+    /**
+     * Refresh the displayed first name from the current Memberstack session.
+     */
+    var myFunctionNew = async function () {
+      var firstName = ""
+      // Prefer the shared helper so 2.0 customFields and 1.0 storage both work.
+      if (window.NSDAuth && typeof window.NSDAuth.getMember === "function") {
+        var member = await window.NSDAuth.getMember()
+        firstName = (member && member.firstName) || ""
+      }
       var userFirstName2 = document.getElementById("userFirstName2")
       var userFirstName1 = document.getElementById("userFirstName1")
-      userFirstName1.innerHTML = firstName
-      userFirstName2.innerHTML = firstName
+      if (userFirstName1) userFirstName1.innerHTML = firstName
+      if (userFirstName2) userFirstName2.innerHTML = firstName
       console.log("firstName", firstName)
     }
     for (var i = 0; i < elements.length; i++) {

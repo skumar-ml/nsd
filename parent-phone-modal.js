@@ -19,8 +19,8 @@ Webflow usage (after Memberstack, NSD_API, and getAuthToken are available):
 </script>
 ```
 
-Are there any dependent JS files: No (uses window.NSD_API.AUTH_API_BASE and
-the site-header getAuthToken() / MemberStack.getToken() for Bearer auth)
+Are there any dependent JS files: nsd-auth.js when present (Bearer token for
+protected API). Falls back to Memberstack 2.0, then the 1.0 client.
 */
 var AUTH_API_BASE = (window.NSD_API && window.NSD_API.AUTH_API_BASE
     ? window.NSD_API.AUTH_API_BASE
@@ -74,10 +74,23 @@ class ParentPhoneModal {
 
     /**
      * Resolve Memberstack JWT for protected/dual-auth auth endpoints.
-     * Prefers site-header getAuthToken(); falls back to MemberStack 1.0.
+     * Prefers NSDAuth, then Memberstack 2.0, then the 1.0 header helper.
      * @returns {Promise<string>}
      */
     async getAuthToken() {
+        // Shared helper already understands 2.0 sessions and the 1.0 fallback.
+        if (window.NSDAuth && typeof window.NSDAuth.getToken === "function") {
+            const token = await window.NSDAuth.getToken()
+            if (token) return token
+        }
+        // Memberstack 2.0 exposes the session JWT through getMemberCookie().
+        if (
+            window.$memberstackDom &&
+            typeof window.$memberstackDom.getMemberCookie === "function"
+        ) {
+            const token2 = window.$memberstackDom.getMemberCookie()
+            if (token2) return token2
+        }
         if (typeof window.getAuthToken === "function") {
             const token = await window.getAuthToken()
             if (token) return token

@@ -640,26 +640,23 @@ class FamilyMember {
     }
 }
 
-// Reads Memberstack from localStorage and starts the family member page.
-function getFamilyMemberstackData() {
-    try {
-        const raw = localStorage.getItem("memberstack")
-        if (!raw) return null
-        return JSON.parse(raw)
-    } catch (error) {
-        console.error("Unable to parse memberstack data:", error)
-        return null
+/**
+ * Start the family member page from the current Memberstack session.
+ * Uses NSDAuth.getMember(), which reads Memberstack 2.0 and falls back to 1.0.
+ */
+document.addEventListener("DOMContentLoaded", async function () {
+    // Family pages need the logged-in member id and account type.
+    if (!window.NSDAuth || typeof window.NSDAuth.getMember !== "function") {
+        console.error("Memberstack data is required for family members")
+        return
     }
-}
-
-document.addEventListener("DOMContentLoaded", function () {
-    const memberstackData = getFamilyMemberstackData()
-    if (!memberstackData || !memberstackData.information) {
+    const member = await window.NSDAuth.getMember()
+    if (!member || !member.id) {
         console.error("Memberstack data is required for family members")
         return
     }
     new FamilyMember({
-        memberId: memberstackData.information.id,
-        accountType: memberstackData.information["account-type"],
+        memberId: member.id,
+        accountType: member.accountType,
     })
 })

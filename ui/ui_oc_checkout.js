@@ -1,7 +1,7 @@
 /*
 Purpose: Online class checkout page init — session recording, class offering cards, checkout form, login modal, accordion, and iframe mode.
 
-Brief Logic: Fires MemberStack Crazy Egg session recording when a member is logged in. On DOMContentLoaded, parses URL params to validate required fields (grade_name, class_detail_id, session_detail_id) and shows/hides the signup form accordingly. Fetches available class offering slots from the API and renders selectable time-slot cards with full/almost-full seat states. Initialises login modal open/close behaviour, stepper sync via MutationObserver, student info accordion, and iframe-mode body class. Builds the memberData object and instantiates CheckOutWebflow. Handles tab-based price switching and jQuery form validation.
+Brief Logic: Fires Crazy Egg session recording when a Memberstack member is logged in. On DOMContentLoaded, parses URL params to validate required fields (grade_name, class_detail_id, session_detail_id) and shows/hides the signup form accordingly. Fetches available class offering slots from the API and renders selectable time-slot cards with full/almost-full seat states. Initialises login modal open/close behaviour, stepper sync via MutationObserver, student info accordion, and iframe-mode body class. Builds the memberData object and instantiates CheckOutWebflow. Handles tab-based price switching and jQuery form validation.
 
 Are there any dependent JS files: No
 */
@@ -110,23 +110,79 @@ function initializeStudentInfoAccordion() {
   })
 }
 
+/**
+ * Read the current member for checkout.
+ * Prefers NSDAuth.getMember() so Memberstack 2.0 customFields are used.
+ * Falls back to the 2.0 client, then the 1.0 localStorage payload.
+ * @returns {Promise<{id: string, email: string, firstName: string, lastName: string, loggedIn: boolean}|null>}
+ */
+async function readCheckoutMember() {
+  if (window.NSDAuth && typeof window.NSDAuth.getMember === "function") {
+    return window.NSDAuth.getMember()
+  }
+
+  // Checkout pages may load before nsd-auth.js; read Memberstack directly.
+  if (
+    window.$memberstackDom &&
+    typeof window.$memberstackDom.getCurrentMember === "function"
+  ) {
+    var result = await window.$memberstackDom.getCurrentMember()
+    var current = result && result.data
+    if (!current) return null
+    var customFields = current.customFields || current.custom_fields || {}
+    var auth = current.auth || {}
+    return {
+      id: current.id || "",
+      email: String(auth.email || current.email || "").trim(),
+      firstName: customFields["first-name"] || "",
+      lastName: customFields["last-name"] || "",
+      loggedIn: true,
+    }
+  }
+
+  try {
+    var raw = localStorage.getItem("memberstack")
+    var stored = raw ? JSON.parse(raw) : {}
+    var info = stored.information || {}
+    if (!info.id && !stored.email) return null
+    return {
+      id: info.id || "",
+      email: stored.email || "",
+      firstName: info["first-name"] || "",
+      lastName: info["last-name"] || "",
+      loggedIn: true,
+    }
+  } catch (error) {
+    return null
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────
-//  Crazy Egg session recording (fires when MemberStack is ready)
+//  Crazy Egg session recording (fires when a member is logged in)
 // ─────────────────────────────────────────────────────────────────────
 
-MemberStack.onReady.then(function (member) {
-  if (member.loggedIn) {
-    ;(window.CE_API || (window.CE_API = [])).push(function () {
-      CE2.startRecording()
-    })
+/**
+ * Start Crazy Egg when the current Memberstack session has a member.
+ */
+async function startCrazyEggIfLoggedIn() {
+  try {
+    var member = await readCheckoutMember()
+    if (member && member.loggedIn) {
+      ;(window.CE_API || (window.CE_API = [])).push(function () {
+        CE2.startRecording()
+      })
+    }
+  } catch (error) {
+    console.error("Unable to start session recording:", error)
   }
-})
+}
 
 // ─────────────────────────────────────────────────────────────────────
 //  Main checkout init
 // ─────────────────────────────────────────────────────────────────────
 
-document.addEventListener("DOMContentLoaded", function () {
+document.addEventListener("DOMContentLoaded", async function () {
+  startCrazyEggIfLoggedIn()
   localStorage.setItem("redirect_url", window.location.href)
 
   var query = window.location.search
@@ -423,18 +479,12 @@ document.addEventListener("DOMContentLoaded", function () {
 
   const apiBaseUrl = `${window.NSD_API.ONLINE_CLASS_API_BASE}/`
 
-  var memberstack = localStorage.getItem("memberstack")
-  var memberstackData = memberstack ? JSON.parse(memberstack) : {}
-  var webflowMemberId =
-    (memberstackData.information && memberstackData.information.id) || ""
-  var firstName =
-    (memberstackData.information &&
-      memberstackData.information["first-name"]) ||
-    ""
-  var lastName =
-    (memberstackData.information && memberstackData.information["last-name"]) ||
-    ""
-  var accountEmail = memberstackData.email || ""
+  // Member id, name, and email come from the current Memberstack session.
+  var sessionMember = (await readCheckoutMember()) || {}
+  var webflowMemberId = sessionMember.id || ""
+  var firstName = sessionMember.firstName || ""
+  var lastName = sessionMember.lastName || ""
+  var accountEmail = sessionMember.email || ""
 
   var memberData = {
     name: firstName + " " + lastName,

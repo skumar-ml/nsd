@@ -38,20 +38,13 @@ This folder contains utilities scripts used by NSD, including checkout customiza
 
 ## Auth (Memberstack Bearer token)
 
-Protected backend endpoints require a Memberstack 1.0 JWT. Load these in the Webflow **site-wide Header** custom code (order matters):
+Protected backend endpoints require a Memberstack JWT. Load `nsd-auth.js` in the Webflow **site-wide Header** custom code, before any feature script that calls AWS APIs.
 
-1. Your existing token helper:
-```html
-<script>
-  async function getAuthToken() {
-    await window.MemberStack.onReady;
-    return await window.MemberStack.getToken();
-  }
-</script>
-```
-2. Then `nsd-auth.js` (before any feature script that calls AWS APIs).
+`NSDAuth.getToken()` reads the Memberstack 2.0 session with `window.$memberstackDom.getMemberCookie()`. `NSDAuth.getMember()` reads the current member with `getCurrentMember()` and normalizes `id`, `auth.email`, and `customFields` (`first-name`, `last-name`, `account-type`).
 
-Feature scripts call `NSDAuth.authFetch(...)` or `NSDAuth.authorizeXhr(xhr)` before `send()`.
+While a page still loads Memberstack 1.0, the same helpers fall back to the header `getAuthToken()` function, `MemberStack.getToken()`, and `localStorage.memberstack`.
+
+Feature scripts call `NSDAuth.authFetch(...)` or `NSDAuth.authorizeXhr(xhr)` before `send()`. Family, checkout, and registration scripts read member data through `NSDAuth.getMember()`.
 
 **Left unauthenticated (public by design):** `checkMemberExist` / signup, online-class catalog, trial-class funnel, and `getBriefDetails` (briefs catalog).
 
