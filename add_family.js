@@ -518,6 +518,8 @@ class FamilyMember {
             .forEach(function (closeLink) {
                 closeLink.addEventListener("click", function (event) {
                     event.preventDefault()
+                    // Yes reads the saved person before it closes. Skip this clear.
+                    if (event.target.closest(".delete-pop-up-yes")) return
                     $this.closeModal(addFamilyMemberModal)
                     document
                         .querySelectorAll(".add-family-member-edit-modal")
