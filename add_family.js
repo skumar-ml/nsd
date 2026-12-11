@@ -482,9 +482,6 @@ class FamilyMember {
         const editMemberBtn = document.getElementById("editMemberBtn")
         if (editMemberBtn) {
             editMemberBtn.addEventListener("click", function () {
-                editMemberBtn.innerHTML = "Processing..."
-                editMemberBtn.classList.add("disabled")
-                editMemberBtn.style.pointerEvents = "none"
                 $this.editMemberInfo($this.$editMemberData)
             })
         }
@@ -554,13 +551,35 @@ class FamilyMember {
         var studentEmail = document.getElementById("Student-Email")
         var studentGrade = document.getElementById("Student-Grade")
         var parentPhone = document.getElementById("parent-phone")
+        var firstName = studentFirstName ? studentFirstName.value.trim() : ""
+        var lastName = studentLastName ? studentLastName.value.trim() : ""
+        var emailId = studentEmail ? studentEmail.value.trim() : ""
+        if (!firstName || !lastName || !emailId) {
+            alert("Enter first name, last name, and email")
+            return
+        }
+        const namePattern = /^[\p{L}]+(?:[ '\-][\p{L}]+)*$/u
+        if (!namePattern.test(firstName) || !namePattern.test(lastName)) {
+            alert("Enter a valid first and last name")
+            return
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailId)) {
+            alert("Enter a valid email")
+            return
+        }
+        var editMemberBtn = document.getElementById("editMemberBtn")
+        if (editMemberBtn) {
+            editMemberBtn.innerHTML = "Processing..."
+            editMemberBtn.classList.add("disabled")
+            editMemberBtn.style.pointerEvents = "none"
+        }
         var data = {
             leadId: memberData.id ? memberData.id : "",
-            newEmailId: studentEmail.value,
-            newFirstName: studentFirstName.value,
-            newLastName: studentLastName.value,
-            newPhoneNo: parentPhone.value,
-            newGrade: studentGrade.value
+            newEmailId: emailId,
+            newFirstName: firstName,
+            newLastName: lastName,
+            newPhoneNo: parentPhone ? parentPhone.value : "",
+            newGrade: studentGrade ? studentGrade.value : ""
         }
         console.log("data", data)
         var xhr = new XMLHttpRequest()
@@ -576,16 +595,20 @@ class FamilyMember {
                 $this.resetEditMemberBtn()
             })
         xhr.onload = function () {
+            var message = xhr.responseText
+            try {
+                var parsed = JSON.parse(xhr.responseText)
+                if (typeof parsed === "string") message = parsed
+                else if (parsed && (parsed.error || parsed.message)) {
+                    message = parsed.error || parsed.message
+                }
+            } catch (error) {
+                message = xhr.responseText
+            }
             if (xhr.status !== 200) {
-                console.log("Error", xhr.statusText)
+                alert(message || "Unable to update family member")
                 $this.resetEditMemberBtn()
                 return
-            }
-            try {
-                let responseText = JSON.parse(xhr.responseText)
-                console.log(xhr.responseText, responseText)
-            } catch (error) {
-                console.log("Error parsing response", error)
             }
             const addFamilyMemberEditModals = document.querySelector(
                 ".add-family-member-edit-modal",
