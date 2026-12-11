@@ -250,7 +250,22 @@ document.addEventListener("DOMContentLoaded", function () {
       session_detail_id
     )
 
-    if (!ok) return
+    if (!ok) {
+      // Closed or past sessions return an error instead of time slots.
+      const gridContainer = document.querySelector(
+        ".checkout_offering-grid-container"
+      )
+      if (gridContainer) {
+        gridContainer.innerHTML = ""
+        const notice = document.createElement("p")
+        notice.className = "checkout_offering-info-text"
+        notice.textContent =
+          (data && (data.message || data.error)) ||
+          "This class is no longer open for registration."
+        gridContainer.appendChild(notice)
+      }
+      return
+    }
     if (!data.success || !data.classes || !data.classes.length) return
 
     const cls = data.classes[0]
@@ -259,7 +274,10 @@ document.addEventListener("DOMContentLoaded", function () {
     const price = cls.price || 0
     const schedules = cls.schedules || []
 
-    const programText = `${className} (${term_name})`
+    // Show session, year, and dates so Fall and Winter/Spring are distinguishable.
+    const sessionBits = [term_name, cls.session_name, cls.year].filter(Boolean)
+    const dateBits = [cls.start_date, cls.end_date].filter(Boolean).join(" – ")
+    const programText = `${className} (${sessionBits.join(" · ") || term_name})`
     const priceText = `$${price}`
 
     console.log("programText", programText)
