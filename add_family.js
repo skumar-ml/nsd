@@ -610,7 +610,7 @@ class FamilyMember {
             const response = await NSDAuth.authFetch(
                 this.authApiBase +
                     "/deleteInvitedMember/" +
-                    encodeURIComponent(memberData.email),
+                    memberData.email,
                 {
                     method: "DELETE",
                     cache: "no-store",
