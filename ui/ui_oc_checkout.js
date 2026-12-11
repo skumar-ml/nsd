@@ -275,7 +275,7 @@ document.addEventListener("DOMContentLoaded", function () {
     const schedules = cls.schedules || []
 
     // Show session, year, and dates so Fall and Winter/Spring are distinguishable.
-    const sessionBits = [cls.session_name, term_name, cls.year].filter(Boolean)
+    const sessionBits = [term_name, cls.session_name, cls.year].filter(Boolean)
     const dateBits = [cls.start_date, cls.end_date].filter(Boolean).join(" – ")
     const programText = `${className} (${sessionBits.join(" · ") || term_name})${
       dateBits ? ` · ${dateBits}` : ""
