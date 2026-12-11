@@ -238,10 +238,11 @@ class FamilyMember {
         const modal = document.querySelector(".delete-family-member-modal")
         this.$pendingDeleteMember = null
         if (!modal) return
-        modal.classList.remove("show")
+        // Close the dialog before hiding it, so its backdrop does not keep blocking the page.
         if (typeof modal.close === "function" && modal.open) {
             modal.close()
         }
+        modal.classList.remove("show")
         modal.style.display = "none"
     }
     // Yes confirms deleteInvitedMember. No closes the dialog.
