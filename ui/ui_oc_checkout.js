@@ -236,10 +236,29 @@ document.addEventListener("DOMContentLoaded", function () {
   // ── Class Offerings ──────────────────────────────────────────────
 
   async function preloadAllClassOfferings(cls_detail_id, sess_detail_id) {
-    const baseURL = `${window.NSD_API.ONLINE_CLASS_API_BASE}/classes/offerings/list?class_detail_id=${encodeURIComponent(cls_detail_id)}&session_detail_id=${encodeURIComponent(sess_detail_id)}`
+    // Preserve grade_name so a closed-session remap can keep the same grade tab.
+    const params = new URLSearchParams({
+      class_detail_id: String(cls_detail_id || ""),
+      session_detail_id: String(sess_detail_id || ""),
+    })
+    if (grade_name) params.set("grade_name", grade_name)
+    const baseURL = `${window.NSD_API.ONLINE_CLASS_API_BASE}/classes/offerings/list?${params.toString()}`
     const res = await fetch(baseURL)
     const data = await res.json()
     return { ok: res.ok, data }
+  }
+
+  /**
+   * Closed or past sessions cannot be purchased. Send the visitor to the same
+   * class on a current open session, or to class overview when none exists.
+   */
+  function redirectClosedSessionCheckout(data) {
+    const fallback =
+      "https://www.nsdebatecamp.com/online-classes/class-overview"
+    const target = (data && data.redirect_url) || fallback
+    if (!target || target === window.location.href) return false
+    window.location.replace(target)
+    return true
   }
 
   async function getClassOfferings() {
@@ -250,7 +269,24 @@ document.addEventListener("DOMContentLoaded", function () {
       session_detail_id
     )
 
-    if (!ok) return
+    if (!ok) {
+      // Old session links redirect to the current session or class overview.
+      if (redirectClosedSessionCheckout(data)) return
+
+      const gridContainer = document.querySelector(
+        ".checkout_offering-grid-container"
+      )
+      if (gridContainer) {
+        gridContainer.innerHTML = ""
+        const notice = document.createElement("p")
+        notice.className = "checkout_offering-info-text"
+        notice.textContent =
+          (data && (data.message || data.error)) ||
+          "This class is no longer open for registration."
+        gridContainer.appendChild(notice)
+      }
+      return
+    }
     if (!data.success || !data.classes || !data.classes.length) return
 
     const cls = data.classes[0]
@@ -259,7 +295,9 @@ document.addEventListener("DOMContentLoaded", function () {
     const price = cls.price || 0
     const schedules = cls.schedules || []
 
-    const programText = `${className} (${term_name})`
+    // Show session, year, and dates so Fall and Winter/Spring are distinguishable.
+    const sessionBits = [term_name, cls.session_name, cls.year].filter(Boolean)
+    const programText = `${className} (${sessionBits.join(" · ") || term_name})`
     const priceText = `$${price}`
 
     console.log("programText", programText)
