@@ -71,8 +71,7 @@ fi
 echo "==> Deploying to $ENV_NAME (bucket: $S3_BUCKET, region: $AWS_REGION)"
 cd "$SCRIPT_DIR"
 
-# Path filters applied after each --include. Production also skips staging/
-# drafts that belong on the staging CDN only.
+# Path filters applied after each --include.
 PATH_EXCLUDES=(
   --exclude "archive/*"
   --exclude ".git/*"
@@ -85,10 +84,6 @@ PATH_EXCLUDES=(
   --exclude "README.md"
   --exclude ".gitignore"
 )
-
-if [[ "$STAGE" == "prod" ]]; then
-  PATH_EXCLUDES+=(--exclude "staging/*")
-fi
 
 # Sync one content type at a time so Content-Type / Cache-Control are correct.
 # Filter order: exclude all → include extension → exclude paths that must stay out.
