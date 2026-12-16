@@ -13,6 +13,7 @@ This folder contains utilities scripts used by NSD, including checkout customiza
 - `checkout_with_abandoned.js` – Full checkout experience with abandoned-cart recovery plus briefs upsell modal management.
 - `coach-portal.js` – Coach resource loader that maps camp IDs to schedules and injects uploaded materials for the instructor portal.
 - `competition.js` – Builds accordion views of competition standings, sorting events and team point totals.
+- `google-signup.js` – Signup-page check that requires the NSD fields before Google creates a member, then calls `signupWithProvider` with those custom fields.
 - `google_review_modal.js` – Eligibility checker and modal that invites recent students to leave a Google review after completing a program.
 - `instructor-attendance_new.js` – Instructor-facing check-in dashboard with filters, pagination, and session management controls.
 - `leaderboard_v1.js` – Comprehensive competition leaderboard that fetches member data, builds tabs, and tracks progress bars.
@@ -47,6 +48,12 @@ While a page still loads Memberstack 1.0, the same helpers fall back to the head
 Feature scripts call `NSDAuth.authFetch(...)` or `NSDAuth.authorizeXhr(xhr)` before `send()`. Family, checkout, and registration scripts read member data through `NSDAuth.getMember()`. `NSDAuth.resolveMemberId(id)` keeps the Memberstack member id from the page embed and uses the session id when the embed omitted it.
 
 Family rows and profile forms treat a member with `createdOn` as signed up, including members that have no CMS `itemId`. Student grade stays visible from Mongo `grade` data.
+
+## Google signup fields
+
+Load `google-signup.js` only on the Webflow signup page, after the Memberstack 2.0 script. Keep it off the login page and out of the site-wide header.
+
+The script owns the Google button click. It requires first name, last name, account type, and acquisition. A student also needs grade, and a parent also needs phone number. Email and password stay on the normal signup form. After the check passes, it calls `$memberstackDom.signupWithProvider({ provider: "google", customFields })` with those values plus the hidden `utm-source` and `sign-up-ref` fields, and `sign-up-source=google`. Create the `sign-up-source` custom field in Memberstack 2.0 so that key is stored.
 
 **Left unauthenticated (public by design):** `checkMemberExist` / signup, online-class catalog, trial-class funnel, and `getBriefDetails` (briefs catalog).
 
