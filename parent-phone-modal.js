@@ -10,7 +10,7 @@ Webflow HTML expected on the page:
   .phone-number-modal-container > .pn-m-overlay + .pnm-modal
   form#pnm-form with phone input (.pnm-inp) and Continue submit button
 
-Webflow usage (after Memberstack, NSD_API, and getAuthToken are available):
+Webflow usage (after Memberstack, NSD_API, and nsd-auth.js are available):
 
 ```
 <script src="…/parent-phone-modal.js"></script>
@@ -70,7 +70,7 @@ class ParentPhoneModal {
 
     /**
      * Resolve Memberstack JWT for protected/dual-auth auth endpoints.
-     * Prefers NSDAuth, then Memberstack 2.0, then the 1.0 header helper.
+     * Prefers NSDAuth, then Memberstack 2.0, then window.getAuthToken.
      * @returns {Promise<string>}
      */
     async getAuthToken() {

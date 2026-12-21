@@ -40,9 +40,9 @@ This folder contains utilities scripts used by NSD, including checkout customiza
 
 Protected backend endpoints require a Memberstack JWT. Load `nsd-auth.js` in the Webflow **site-wide Header** custom code, before any feature script that calls AWS APIs.
 
-`NSDAuth.getToken()` reads the Memberstack 2.0 session with `window.$memberstackDom.getMemberCookie()`. `NSDAuth.getMember()` reads the current member with `getCurrentMember()` and normalizes `id`, `auth.email`, and `customFields` (`first-name`, `last-name`, `account-type`).
+`NSDAuth.getToken()` reads the Memberstack 2.0 session with `window.$memberstackDom.getMemberCookie()`. The same function is also published as `window.getAuthToken()` so older Webflow embeds can keep calling that name. `NSDAuth.getMember()` reads the current member with `getCurrentMember()` and normalizes `id`, `auth.email`, and `customFields` (`first-name`, `last-name`, `account-type`).
 
-While a page still loads Memberstack 1.0, the same helpers fall back to the header `getAuthToken()` function, `MemberStack.getToken()`, and `localStorage.memberstack`.
+While a page still loads Memberstack 1.0, the same helpers fall back to `MemberStack.getToken()` and `localStorage.memberstack`.
 
 Feature scripts call `NSDAuth.authFetch(...)` or `NSDAuth.authorizeXhr(xhr)` before `send()`. Family, checkout, and registration scripts read member data through `NSDAuth.getMember()`. `NSDAuth.resolveMemberId(id)` keeps the Memberstack member id from the page embed and uses the session id when the embed omitted it.
 

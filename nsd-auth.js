@@ -10,7 +10,7 @@ Load this script site-wide in Webflow BEFORE feature scripts that call AWS APIs.
 Depends on the Memberstack 2.0 DOM package (window.$memberstackDom), or the
 Memberstack 1.0 client while that package is not installed yet.
 
-Are there any dependent JS files: No (exposes window.NSDAuth)
+Are there any dependent JS files: No (exposes window.NSDAuth and window.getAuthToken)
 */
 ;(function (global) {
     /** How long to wait for the Memberstack 2.0 client to appear. */
@@ -210,7 +210,8 @@ Are there any dependent JS files: No (exposes window.NSDAuth)
     /**
      * Resolve the current member JWT.
      * Uses Memberstack 2.0 getMemberCookie() when that client is present.
-     * Otherwise uses the site-header getAuthToken() helper or Memberstack 1.0.
+     * Otherwise uses Memberstack 1.0 getToken() while that client is still loaded.
+     * This function is also published as window.getAuthToken for older embeds.
      * @returns {Promise<string>}
      */
     async function getToken() {
@@ -224,13 +225,7 @@ Are there any dependent JS files: No (exposes window.NSDAuth)
             )
         }
 
-        // Webflow Header custom code still defines the 1.0 getAuthToken().
-        if (typeof global.getAuthToken === "function") {
-            const token = await global.getAuthToken()
-            if (token) return token
-        }
-
-        // Fallback when the header helper is missing but Memberstack 1.0 is loaded.
+        // Fallback while a page still loads the Memberstack 1.0 client.
         if (global.MemberStack) {
             await global.MemberStack.onReady
             const token = await global.MemberStack.getToken()
@@ -314,4 +309,7 @@ Are there any dependent JS files: No (exposes window.NSDAuth)
         authFetch: authFetch,
         authorizeXhr: authorizeXhr,
     }
+
+    // Keep the old Webflow helper name so leftover embeds can still request a JWT.
+    global.getAuthToken = getToken
 })(typeof window !== "undefined" ? window : this)
