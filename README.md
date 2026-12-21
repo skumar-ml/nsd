@@ -10,6 +10,7 @@ This folder contains utilities scripts used by NSD, including checkout customiza
 - `attendance_new.js` – Student self check-in UI that filters sessions, shows lab availability, and submits attendance.
 - `briefs-events-checkout.js` – Multi-step checkout wizard for briefs/events that pulls inventory, handles accordions, and updates totals.
 - `check-member.js` – Lightweight membership verifier that hits the checkMemberExist API and fills status fields.
+- `dashboard.js` – Portal dashboard boot script. Reads the Memberstack 2.0 member through `NSDAuth.getMember()`, then starts portal, briefs, supplementary programs, sign-in activity, and profile widgets.
 - `checkout_with_abandoned.js` – Full checkout experience with abandoned-cart recovery plus briefs upsell modal management.
 - `coach-portal.js` – Coach resource loader that maps camp IDs to schedules and injects uploaded materials for the instructor portal.
 - `competition.js` – Builds accordion views of competition standings, sorting events and team point totals.
