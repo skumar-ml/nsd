@@ -66,12 +66,41 @@ utility.js is optional and rewrites portal links during impersonation.
     }
 
     /**
-     * Return true when a dashboard widget constructor is already on the page.
+     * Look up a dashboard widget constructor declared by another page script.
+     * Webflow files use `class Name`, which is visible as a bare global binding
+     * and is not copied onto window.
      * @param {string} name
-     * @returns {boolean}
+     * @returns {Function|null}
      */
-    function hasWidget(name) {
-        return typeof global[name] === "function"
+    function pageConstructor(name) {
+        // Only allow simple identifiers so the lookup cannot run arbitrary code.
+        if (!/^[A-Za-z_$][\w$]*$/.test(name)) return null
+        try {
+            var ctor = Function(
+                "return typeof " +
+                    name +
+                    " === 'function' ? " +
+                    name +
+                    " : null",
+            )()
+            if (typeof ctor === "function") return ctor
+        } catch (error) {
+            // Fall through to a window property for scripts that assign window.Name.
+        }
+        return typeof global[name] === "function" ? global[name] : null
+    }
+
+    /**
+     * Start one widget and keep later widgets running if this constructor throws.
+     * @param {string} name
+     * @param {Function} start
+     */
+    function startWidget(name, start) {
+        try {
+            start()
+        } catch (error) {
+            console.error("Dashboard widget failed: " + name, error)
+        }
     }
 
     /**
@@ -205,38 +234,53 @@ utility.js is optional and rewrites portal links during impersonation.
 
         competitionsAPI(ctx.memberId)
 
-        if (hasWidget("DisplaySuppProgram")) {
-            new global.DisplaySuppProgram({
-                memberId: ctx.memberId,
-                site_url: "https://www.nsdebatecamp.com/",
+        var DisplaySuppProgramCtor = pageConstructor("DisplaySuppProgram")
+        if (DisplaySuppProgramCtor) {
+            startWidget("DisplaySuppProgram", function () {
+                new DisplaySuppProgramCtor({
+                    memberId: ctx.memberId,
+                    site_url: "https://www.nsdebatecamp.com/",
+                })
             })
         }
 
-        if (hasWidget("checkMember")) {
-            new global.checkMember(ctx.memberId)
+        var CheckMemberCtor = pageConstructor("checkMember")
+        if (CheckMemberCtor) {
+            startWidget("checkMember", function () {
+                new CheckMemberCtor(ctx.memberId)
+            })
         }
 
         // Student, parent, and coach accounts all render the main portal.
+        var NSDPortalCtor = pageConstructor("NSDPortal")
         if (
-            hasWidget("NSDPortal") &&
+            NSDPortalCtor &&
             (ctx.accountType == "student" ||
                 ctx.accountType == "parent" ||
                 ctx.accountType == "coach")
         ) {
-            new global.NSDPortal({
-                memberId: ctx.memberId,
-                accountEmail: ctx.accountEmail,
-                userName: ctx.userName,
+            startWidget("NSDPortal", function () {
+                new NSDPortalCtor({
+                    memberId: ctx.memberId,
+                    accountEmail: ctx.accountEmail,
+                    userName: ctx.userName,
+                })
             })
         }
 
-        if (hasWidget("SigninActivity")) {
-            new global.SigninActivity(ctx.memberId)
+        var SigninActivityCtor = pageConstructor("SigninActivity")
+        if (SigninActivityCtor) {
+            startWidget("SigninActivity", function () {
+                new SigninActivityCtor(ctx.memberId)
+            })
         }
 
-        if (hasWidget("updateMember")) {
-            new global.updateMember({
-                memberId: ctx.memberId,
+        var UpdateMemberCtor = pageConstructor("updateMember")
+        if (UpdateMemberCtor) {
+            startWidget("updateMember", function () {
+                new UpdateMemberCtor({
+                    memberId: ctx.memberId,
+                })
             })
         }
     }
