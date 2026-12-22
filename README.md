@@ -13,7 +13,7 @@ This folder contains utilities scripts used by NSD, including checkout customiza
 - `dashboard.js` – Portal dashboard boot script. Reads the Memberstack 2.0 member through `NSDAuth.getMember()`, then starts portal, briefs, supplementary programs, sign-in activity, and profile widgets.
 - `checkout_with_abandoned.js` – Full checkout experience with abandoned-cart recovery plus briefs upsell modal management.
 - `ui/ui_oc_checkout.js` – Online-class checkout boot. Reads the Memberstack 2.0 session through `NSDAuth.getMember()`, updates the create-account / student-details stepper, loads class offerings, and starts `CheckOutWebflow`.
-- `ui/ui_camp_checkout.js` – Camp cart checkout boot. Reads the Memberstack 2.0 session through `NSDAuth.getMember()`, loads camp ids, dates, and prices from public `getCampCheckoutBySlug`, updates the stepper, and starts `CheckOutWebflow`.
+- `ui/ui_camp_checkout.js` – Camp cart checkout boot. Reads the Memberstack 2.0 session through `NSDAuth.getMember()`, uses the CMS values Webflow substitutes on the cart template, updates the stepper, and starts `CheckOutWebflow`.
 - `checkout_with_abandoned_onlineclass.js` – Online-class checkout flow, including saved students, class-slot selection, and Stripe checkout URLs.
 - `coach-portal.js` – Coach resource loader that maps camp IDs to schedules and injects uploaded materials for the instructor portal.
 - `competition.js` – Builds accordion views of competition standings, sorting events and team point totals.
@@ -53,7 +53,7 @@ Feature scripts call `NSDAuth.authFetch(...)` or `NSDAuth.authorizeXhr(xhr)` bef
 
 Family rows and profile forms treat a member with `createdOn` as signed up, including members that have no CMS `itemId`. Student grade stays visible from Mongo `grade` data.
 
-**Left unauthenticated (public by design):** `checkMemberExist` / signup, online-class catalog, trial-class funnel, `getBriefDetails` (briefs catalog), and `getCampCheckoutBySlug` (camp cart catalog).
+**Left unauthenticated (public by design):** `checkMemberExist` / signup, online-class catalog, trial-class funnel, and `getBriefDetails` (briefs catalog).
 
 ## API Domains (current)
 

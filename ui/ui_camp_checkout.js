@@ -1,11 +1,32 @@
 /*
 Purpose: Camp cart checkout page init — member session, CMS catalog values, checkout form, accordion, and iframe mode.
 
-Brief Logic: Reads the current Memberstack session through NSDAuth. On DOMContentLoaded, loads camp ids, dates, and prices from the public getCampCheckoutBySlug API, updates the create-account / student-details stepper, and starts CheckOutWebflow. Program name, prices, and dates no longer depend on Webflow CMS tokens.
+Brief Logic: Reads the current Memberstack session through NSDAuth. On DOMContentLoaded, reads camp ids, dates, and prices from the CMS values Webflow already substitutes on the cart template, updates the create-account / student-details stepper, and starts CheckOutWebflow.
 
-Webflow usage (after Memberstack 2.0 and nsd-auth.js):
+Webflow usage (after Memberstack 2.0 and nsd-auth.js). Keep the CMS tokens in
+this page embed so Webflow can substitute them. Checkout logic stays in the CDN file.
 
 ```
+<script>
+window.NSDCampCheckout = {
+  hideResidential: '{{wf {"path":"hide-residential","type":"Bool"} }}',
+  hideCommuter: '{{wf {"path":"hide-commuter","type":"Bool"} }}',
+  programId: '{{wf {"path":"program-id","type":"Number"} }}',
+  programIdCommuter: '{{wf {"path":"program-id-commuter-pf","type":"Number"} }}',
+  programDetailId: '{{wf {"path":"program-detail-id","type":"Number"} }}',
+  name: '{{wf {"path":"name","type":"PlainText"} }}',
+  slug: '{{wf {"path":"slug","type":"PlainText"} }}',
+  hideUpsell: {{wf {"path":"hide-upsell","type":"Bool"} }},
+  dateResidential: '{{wf {"path":"date-residential-ld","type":"PlainText"} }}',
+  dateCommuter: '{{wf {"path":"date-commuter-pf","type":"PlainText"} }}',
+  residentialAch: '{{wf {"path":"residential-ld-bank-transfer-price","type":"PlainText"} }}',
+  residentialCard: '{{wf {"path":"residential-ld-credit-card-price","type":"PlainText"} }}',
+  residentialPayLater: '{{wf {"path":"residential-ld-bnpl-price","type":"PlainText"} }}',
+  commuterAch: '{{wf {"path":"commuter-pf-bank-transfer-price","type":"PlainText"} }}',
+  commuterCard: '{{wf {"path":"commuter-pf-credit-card-price","type":"PlainText"} }}',
+  commuterPayLater: '{{wf {"path":"commuter-pf-bnpl-price","type":"PlainText"} }}'
+}
+</script>
 <script src="https://cdn.jsdelivr.net/npm/jquery-validation@1.19.5/dist/jquery.validate.min.js" type="text/javascript"></script>
 <script src="https://cdn.nsdebatecamp.com/utility.js" type="text/javascript"></script>
 <script src="https://cdn.nsdebatecamp.com/ui/ui_camp_checkout.js" type="text/javascript"></script>
@@ -14,7 +35,7 @@ Webflow usage (after Memberstack 2.0 and nsd-auth.js):
 ```
 
 Load nsd-auth.js in the site-wide Header before these files. ui_camp_checkout.js
-starts itself, so the page embed does not need inline member or CMS code.
+starts itself, so the page embed does not need inline member or checkout logic.
 
 Are there any dependent JS files: nsd-auth.js (current member), jquery-validation, utility.js, checkout_with_abandoned.js, parent-phone-modal.js
 */
@@ -37,7 +58,7 @@ function readHiddenCheckoutValue(id) {
 }
 
 /**
- * Normalize a hide flag from CMS, a hidden input, or the catalog API.
+ * Normalize a hide flag from the CMS page object or a hidden input.
  * @param {*} value
  * @returns {string}
  */
@@ -176,112 +197,58 @@ function hideCampCheckoutContent(hide) {
 }
 
 /**
- * Load public camp checkout catalog data for the current cart slug.
- * @param {string} slug
- * @returns {Promise<object|null>}
+ * Read CMS checkout values that Webflow substitutes on the cart template.
+ * CDN files cannot replace {{wf}} tokens, so the page embed publishes them
+ * on window.NSDCampCheckout. Displayed prices and dates are fallbacks only.
+ * @returns {object}
  */
-async function fetchCampCheckoutCatalog(slug) {
-  if (!slug || !window.NSD_API || !window.NSD_API.PAYMENT_API_BASE) return null
-  try {
-    var response = await fetch(
-      window.NSD_API.PAYMENT_API_BASE +
-        "/getCampCheckoutBySlug/" +
-        encodeURIComponent(slug)
-    )
-    if (!response.ok) return null
-    var data = await response.json()
-    if (!data || data.success === false) return null
-    return data
-  } catch (error) {
-    console.error("Unable to load camp checkout catalog:", error)
-    return null
-  }
-}
-
-/**
- * Build the CMS checkout config from the API, an optional page object, and DOM fallbacks.
- * @returns {Promise<object>}
- */
-async function readCampCheckoutConfig() {
+function readCampCheckoutConfig() {
   var pageConfig = window.NSDCampCheckout || {}
   var slug = pageConfig.slug || readCampCheckoutSlug()
-  var catalog = await fetchCampCheckoutCatalog(slug)
   var hideUpsellInput = readHiddenCheckoutValue("hide_upsell")
   var displayedDate = readDisplayedCampDateLabel()
   var displayedResidentialPrice = readDisplayedCampPrice(
     ".residential-order-summary"
   )
   var displayedCommuterPrice = readDisplayedCampPrice(".commuter-order-summary")
-
-  var residential = (catalog && catalog.residential) || {}
-  var commuter = (catalog && catalog.commuter) || {}
-  var online = (catalog && catalog.online) || {}
-  var isOnline =
-    String((catalog && catalog.slug) || slug).indexOf("online") !== -1 ||
-    String((catalog && catalog.programName) || "").toLowerCase().indexOf("online") !==
-      -1
+  var isOnline = String(slug).indexOf("online") !== -1
 
   return {
     hideResidential: normalizeHideFlag(
       pageConfig.hideResidential ||
         readHiddenCheckoutValue("hide_residential") ||
-        readHiddenCheckoutValue("hide-residential") ||
-        (catalog && catalog.unpublish)
+        readHiddenCheckoutValue("hide-residential")
     ),
     hideCommuter: normalizeHideFlag(
       pageConfig.hideCommuter ||
         readHiddenCheckoutValue("hide_commuter") ||
-        readHiddenCheckoutValue("hide-commuter") ||
-        (catalog && catalog.unpublish)
+        readHiddenCheckoutValue("hide-commuter")
     ),
-    programId: String(
-      pageConfig.programId ||
-        residential.programCategoryId ||
-        (isOnline ? 3333 : 1111)
-    ),
+    programId: String(pageConfig.programId || (isOnline ? 3333 : 1111)),
     programIdCommuter: String(
-      pageConfig.programIdCommuter ||
-        commuter.programCategoryId ||
-        (isOnline ? 3333 : 2222)
+      pageConfig.programIdCommuter || (isOnline ? 3333 : 2222)
     ),
-    programDetailId: String(
-      pageConfig.programDetailId || (catalog && catalog.programDetailId) || ""
-    ),
+    programDetailId: String(pageConfig.programDetailId || ""),
     name:
       pageConfig.name ||
-      (catalog && catalog.programName) ||
       ((document.querySelector(".residential-order-summary") || {}).textContent ||
         "")
         .split("\n")[0]
         .trim(),
-    slug: (catalog && catalog.slug) || slug,
+    slug: slug,
     hideUpsell:
       pageConfig.hideUpsell != null
         ? pageConfig.hideUpsell
         : hideUpsellInput === "true",
-    dateResidential:
-      pageConfig.dateResidential ||
-      residential.dateLabel ||
-      displayedDate,
-    dateCommuter:
-      pageConfig.dateCommuter || commuter.dateLabel || displayedDate,
+    dateResidential: pageConfig.dateResidential || displayedDate,
+    dateCommuter: pageConfig.dateCommuter || displayedDate,
     residentialAch:
-      pageConfig.residentialAch ||
-      residential.bankTransferPrice ||
-      displayedResidentialPrice ||
-      "0",
-    residentialCard:
-      pageConfig.residentialCard || residential.cardPrice || "0",
-    residentialPayLater:
-      pageConfig.residentialPayLater || residential.payLaterPrice || "0",
-    commuterAch:
-      pageConfig.commuterAch ||
-      commuter.bankTransferPrice ||
-      displayedCommuterPrice ||
-      "0",
-    commuterCard: pageConfig.commuterCard || commuter.cardPrice || "0",
-    commuterPayLater:
-      pageConfig.commuterPayLater || commuter.payLaterPrice || "0",
+      pageConfig.residentialAch || displayedResidentialPrice || "0",
+    residentialCard: pageConfig.residentialCard || "0",
+    residentialPayLater: pageConfig.residentialPayLater || "0",
+    commuterAch: pageConfig.commuterAch || displayedCommuterPrice || "0",
+    commuterCard: pageConfig.commuterCard || "0",
+    commuterPayLater: pageConfig.commuterPayLater || "0",
   }
 }
 
@@ -372,7 +339,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     new ParentPhoneModal({ memberId: sessionMember.id })
   }
 
-  var config = await readCampCheckoutConfig()
+  var config = readCampCheckoutConfig()
   var programCategoryId = config.programId
   var dateParts = splitCampDateLabel(config.dateResidential)
   var programStartDate = dateParts.start
