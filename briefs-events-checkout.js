@@ -1,9 +1,18 @@
 /*
 Purpose: Multi-step checkout wizard for briefs/events that pulls inventory, handles accordions, and updates totals.
 
-Brief Logic: Fetches briefs and events data from API and displays them in a grid with accordion navigation. Handles item selection, preview modal, payment method tabs, and dynamically updates total amounts based on selected items.
+Brief Logic: On load, wires the login modal and reads the Memberstack 2.0 session through NSDAuth. A logged-in member starts BriefsEventsCheckout. Fetches briefs and events data from API and displays them in a grid with accordion navigation. Handles item selection, preview modal, payment method tabs, and dynamically updates total amounts based on selected items.
 
-Are there any dependent JS files: nsd-auth.js (Bearer token for protected payment APIs;
+Webflow usage (after Memberstack 2.0 and nsd-auth.js):
+
+```
+<script src="https://cdn.nsdebatecamp.com/briefs-events-checkout.js" type="text/javascript"></script>
+```
+
+Load nsd-auth.js in the site-wide Header before this file. The file starts
+itself, so the page embed does not need inline member code.
+
+Are there any dependent JS files: nsd-auth.js (current member + Bearer token;
 getBriefDetails catalog is public — no token)
 */
 var PORTAL_API_BASE = window.NSD_API.PORTAL_API_BASE
@@ -11,6 +20,11 @@ var PAYMENT_API_BASE = window.NSD_API.PAYMENT_API_BASE
 class BriefsEventsCheckout {
     // Initializes the BriefsEventsCheckout instance with data and sets up modal handlers
     constructor(data) {
+        // Ignore a second start if the page boot runs more than once.
+        if (window.__nsdBriefsCheckoutStarted) {
+            return
+        }
+        window.__nsdBriefsCheckoutStarted = true
         this.data = data
         this.portalApiBase = PORTAL_API_BASE
         this.paymentApiBase = PAYMENT_API_BASE
@@ -1562,3 +1576,109 @@ class BriefsEventsCheckout {
         })
     }
 }
+
+/**
+ * Open and close the briefs checkout login modal.
+ */
+function setupBriefsLoginModalEvents() {
+    const loginButton = document.getElementById("loginButton")
+    const loginModal = document.getElementById("login-modal")
+    const closeModalBtn = document.getElementById("modal-close")
+    const modalBg = document.getElementById("login-modal-bg")
+    const signupBtnLink = document.getElementById("signup-btn-link")
+
+    function showLoginModal() {
+        loginModal?.classList.add("show")
+    }
+
+    function closeLoginModal() {
+        loginModal?.classList.remove("show")
+    }
+
+    loginButton?.addEventListener("click", function (e) {
+        e.preventDefault()
+        showLoginModal()
+    })
+
+    closeModalBtn?.addEventListener("click", function (e) {
+        e.preventDefault()
+        closeLoginModal()
+    })
+
+    modalBg?.addEventListener("click", closeLoginModal)
+
+    signupBtnLink?.addEventListener("click", function (e) {
+        e.preventDefault()
+        closeLoginModal()
+    })
+}
+
+/**
+ * Move the checkout stepper to PDF briefs after a member is signed in.
+ * @param {boolean} isLoggedIn
+ */
+function updateBriefsCheckoutStepper(isLoggedIn) {
+    const createAccount = document.getElementById("create-account-new")
+    const pdfBriefs = document.getElementById("pdf-briefs")
+    if (!createAccount || !pdfBriefs) return
+
+    if (isLoggedIn) {
+        createAccount.classList.remove("active")
+        pdfBriefs.classList.add("active")
+        return
+    }
+
+    createAccount.classList.add("active")
+    pdfBriefs.classList.remove("active")
+}
+
+/**
+ * Tell a logged-out visitor to sign in before selecting briefs.
+ * @param {boolean} isLoggedIn
+ */
+function updateBriefsCheckoutLoginMessage(isLoggedIn) {
+    const msgEl = document.querySelector(".briefs-title-italic")
+    if (!msgEl) return
+    msgEl.textContent = isLoggedIn
+        ? "Select any brief to proceed."
+        : "Please log in or create an account to select briefs."
+}
+
+/**
+ * Start Crazy Egg when a member is signed in.
+ */
+function startBriefsCheckoutRecording() {
+    ;(window.CE_API || (window.CE_API = [])).push(function () {
+        if (window.CE2 && typeof window.CE2.startRecording === "function") {
+            window.CE2.startRecording()
+        }
+    })
+}
+
+/**
+ * Start briefs checkout from the current Memberstack session.
+ * Uses NSDAuth.getMember(), which reads Memberstack 2.0 and falls back to 1.0.
+ */
+document.addEventListener("DOMContentLoaded", async function () {
+    setupBriefsLoginModalEvents()
+    updateBriefsCheckoutLoginMessage(false)
+    updateBriefsCheckoutStepper(false)
+
+    if (!window.NSDAuth || typeof window.NSDAuth.getMember !== "function") {
+        console.error("Memberstack data is required for briefs checkout")
+        return
+    }
+
+    const member = await window.NSDAuth.getMember()
+    const isLoggedIn = !!(member && member.id)
+    updateBriefsCheckoutLoginMessage(isLoggedIn)
+    updateBriefsCheckoutStepper(isLoggedIn)
+
+    if (!isLoggedIn) return
+
+    startBriefsCheckoutRecording()
+    new BriefsEventsCheckout({
+        memberId: member.id,
+        accountEmail: member.email || "",
+    })
+})

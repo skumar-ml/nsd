@@ -1,9 +1,19 @@
 /*
 Purpose: New registration form that fetches form data from the API and displays it in a grid.
 
-Brief Logic: Fetches registration form data from API and displays forms in a grid. Handles form completion tracking, program category filtering, and form submission.
+Brief Logic: On load, reads the Memberstack 2.0 session through NSDAuth, sends logged-out visitors to /log-in, then fetches registration form data and displays forms in a grid. Handles form completion tracking, program category filtering, and form submission.
 
-Are there any dependent JS files: nsd-auth.js (Bearer token for protected API)
+Webflow usage (after Memberstack 2.0, nsd-auth.js, and iframe lightbox):
+
+```
+<script src="https://cdn.jsdelivr.net/gh/englishextra/iframe-lightbox@latest/js/iframe-lightbox.min.js" type="text/javascript"></script>
+<script src="https://cdn.nsdebatecamp.com/new_registration_form.js" type="text/javascript"></script>
+```
+
+Load nsd-auth.js in the site-wide Header before this file. The file starts
+itself, so the page embed does not need inline member code.
+
+Are there any dependent JS files: nsd-auth.js (current member + Bearer token), iframe-lightbox
 */
 var FORMS_API_BASE = window.NSD_API.FORMS_API_BASE
 class NSDPortal {
@@ -18,6 +28,11 @@ class NSDPortal {
   $endDate = ""
   // Initializes the NSD portal instance and fetches registration form data
   constructor(webflowMemberId, accountEmail, apiBaseUrl) {
+    // Ignore a second start if the page boot or a leftover embed runs twice.
+    if (window.__nsdRegistrationStarted) {
+      return
+    }
+    window.__nsdRegistrationStarted = true
     this.webflowMemberId = webflowMemberId
     this.accountEmail = accountEmail
     this.getPortalData()
@@ -44,34 +59,40 @@ class NSDPortal {
     // API call
     const curr_dashboard_title = document.getElementById("curr_dashboard_title")
     var spinner = document.getElementById("half-circle-spinner")
-    spinner.style.display = "block"
-    var data = await this.fetchData(
-      "/getCompletedForm/" + this.webflowMemberId + "/all"
-    )
-    data = data.studentData || []
-    // Hide free and paid resources
-    this.hidePortalData(data)
-    // hide spinner
-    spinner.style.display = "none"
-    // display supplementary program dom element
-    curr_dashboard_title.style.display = "block"
-    // create portal student program tabs
-    this.createPortalTabs(data)
-    this.removeByDefaultSelectedTab()
+    if (spinner) spinner.style.display = "block"
+    try {
+      var data = await this.fetchData(
+        "/getCompletedForm/" + this.webflowMemberId + "/all"
+      )
+      data = (data && data.studentData) || []
+      // Hide free and paid resources
+      this.hidePortalData(data)
+      // display supplementary program dom element
+      if (curr_dashboard_title) curr_dashboard_title.style.display = "block"
+      // create portal student program tabs
+      this.createPortalTabs(data)
+      this.removeByDefaultSelectedTab()
+    } catch (error) {
+      console.error("Unable to load registration forms:", error)
+    } finally {
+      if (spinner) spinner.style.display = "none"
+    }
     // Re initialize webflow tabs after API call
     //Webflow.require('tabs').redraw();
   }
   // Hides or shows free/paid resources based on API response data
   hidePortalData(responseText) {
+    var freeResources = document.getElementById("free-resources")
+    var paidResources = document.getElementById("paid-resources")
     if (responseText == "No data Found") {
-      document.getElementById("free-resources").style.display = "block"
-    } else if (responseText.length == 0) {
-      document.getElementById("free-resources").style.display = "block"
+      if (freeResources) freeResources.style.display = "block"
+    } else if (!responseText || responseText.length == 0) {
+      if (freeResources) freeResources.style.display = "block"
     } else {
       if (!(localStorage.getItem("locat") === null)) {
         localStorage.removeItem("locat")
       }
-      document.getElementById("paid-resources").style.display = "block"
+      if (paidResources) paidResources.style.display = "block"
     }
   }
   // Returns the Webflow registration form tabs root (pre-built in Webflow)
@@ -594,6 +615,7 @@ class NSDPortal {
   }
   // Initializes iframe lightbox for form previews
   initiateLightbox() {
+    if (typeof IframeLightbox !== "function") return
     ;[].forEach.call(
       document.getElementsByClassName("iframe-lightbox-link"),
       function (el) {
@@ -630,3 +652,82 @@ class NSDPortal {
     }
   }
 }
+
+/** Memberstack ids allowed to open another member with ?testMemberId=. */
+var REGISTRATION_TEST_ADMIN_MEMBER_IDS = [
+  "69a357c84c4ec66085afd632",
+  "639bd4b4ac07320004d07353",
+  "67e229c8cb1dc6fb8791ba6e",
+  "6aa2a029a5c5706fa7c2081f",
+]
+
+/**
+ * Read a query-string value, or "" when it is missing.
+ * @param {string} name
+ * @returns {string}
+ */
+function registrationQueryParam(name) {
+  try {
+    return (new URLSearchParams(window.location.search).get(name) || "").trim()
+  } catch (error) {
+    return ""
+  }
+}
+
+/**
+ * Hide the student self check-in entry for every other account type.
+ * @param {string} accountType
+ */
+function hideRegistrationSelfCheckInUnlessStudent(accountType) {
+  var selfCheckInPage = document.getElementById("selfCheckInPage")
+  if (selfCheckInPage && accountType != "student") {
+    selfCheckInPage.style.display = "none"
+  }
+}
+
+/**
+ * Start the registration page from the current Memberstack session.
+ * Uses NSDAuth.getMember(), which reads Memberstack 2.0 and falls back to 1.0.
+ */
+document.addEventListener("DOMContentLoaded", async function () {
+  if (!window.NSDAuth || typeof window.NSDAuth.getMember !== "function") {
+    console.error("Memberstack data is required for registration forms")
+    return
+  }
+
+  var member = await window.NSDAuth.getMember()
+  if (!member || !member.id) {
+    window.location.replace("/log-in")
+    return
+  }
+
+  var sessionMemberId = String(member.id).trim()
+  var testMemberId = registrationQueryParam("testMemberId")
+  var testAccountEmail = registrationQueryParam("testAccountEmail")
+
+  // Only allowlisted admins may view another member's registration forms.
+  if (
+    testMemberId &&
+    REGISTRATION_TEST_ADMIN_MEMBER_IDS.indexOf(sessionMemberId) === -1
+  ) {
+    window.location.href =
+      "https://www.nsdebatecamp.com/portal/login-admit-account"
+    return
+  }
+
+  hideRegistrationSelfCheckInUnlessStudent(member.accountType || "")
+  if (
+    window.NSDUtilityClass &&
+    typeof window.NSDUtilityClass.updateAllPortalLinks === "function"
+  ) {
+    window.NSDUtilityClass.updateAllPortalLinks()
+  }
+
+  var memberId = testMemberId || sessionMemberId
+  var accountEmail = testAccountEmail || member.email || ""
+  window.globalMemberId = memberId
+  window.globalAccountEmail = accountEmail
+  window.globalAccountType = member.accountType || ""
+
+  new NSDPortal(memberId, accountEmail, window.NSD_API.FORMS_API_BASE)
+})

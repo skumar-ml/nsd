@@ -1,10 +1,28 @@
 /*
 Purpose: Online class checkout page init — session recording, class offering cards, checkout form, login modal, accordion, and iframe mode.
 
-Brief Logic: Fires Crazy Egg session recording when a Memberstack member is logged in. On DOMContentLoaded, parses URL params to validate required fields (grade_name, class_detail_id, session_detail_id) and shows/hides the signup form accordingly. Fetches available class offering slots from the API and renders selectable time-slot cards with full/almost-full seat states. Initialises login modal open/close behaviour, stepper sync via MutationObserver, student info accordion, and iframe-mode body class. Builds the memberData object and instantiates CheckOutWebflow. Handles tab-based price switching and jQuery form validation.
+Brief Logic: Reads the current Memberstack session through NSDAuth. On DOMContentLoaded, validates URL params (grade_name, class_detail_id, session_detail_id), updates the create-account / student-details stepper, loads class offerings from the API, and starts CheckOutWebflow. Crazy Egg records when a member is signed in. Program name, price, and dates come from the offerings API so the CDN file does not need Webflow CMS tokens.
 
-Are there any dependent JS files: No
+Webflow usage (after Memberstack 2.0 and nsd-auth.js):
+
+```
+<script src="https://cdn.jsdelivr.net/npm/jquery-validation@1.19.5/dist/jquery.validate.min.js" type="text/javascript"></script>
+<script src="https://cdn.nsdebatecamp.com/utility.js" type="text/javascript"></script>
+<script src="https://cdn.nsdebatecamp.com/ui/ui_oc_checkout.js" type="text/javascript"></script>
+<script src="https://cdn.nsdebatecamp.com/checkout_with_abandoned_onlineclass.js" type="text/javascript"></script>
+```
+
+Load nsd-auth.js in the site-wide Header before these files. ui_oc_checkout.js
+starts itself, so the page embed does not need inline member or stepper code.
+
+Are there any dependent JS files: nsd-auth.js (current member), jquery-validation, utility.js, checkout_with_abandoned_onlineclass.js
 */
+
+// A second copy of this file must not start another checkout boot.
+if (window.__nsdOnlineClassCheckoutLoaded) {
+  // The first copy already registered the DOMContentLoaded boot.
+} else {
+  window.__nsdOnlineClassCheckoutLoaded = true
 
 // ─────────────────────────────────────────────────────────────────────
 //  Utility helpers
@@ -35,6 +53,11 @@ function scheduleClockText(schedule, field) {
   return utcDateToEasternTime(schedule?.[field], "clock") || ""
 }
 
+/**
+ * Keep only a 24-character Mongo object id from a query-string value.
+ * @param {*} value
+ * @returns {string}
+ */
 function toMongoObjectId(value) {
   if (value == null) return ""
   var str
@@ -47,6 +70,28 @@ function toMongoObjectId(value) {
   if (str.length === 24) return str
   if (str.length > 24) return str.slice(-24)
   return str
+}
+
+/**
+ * Format a numeric class price as a two-decimal string with thousands separators.
+ * @param {number} amount
+ * @returns {string}
+ */
+function formatCheckoutAmount(amount) {
+  if (amount == null || isNaN(amount)) return "0.00"
+  return Number(amount)
+    .toFixed(2)
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+}
+
+/**
+ * Stripe card fee used by online-class checkout: (amount + 0.30) / 0.971.
+ * @param {number} baseAmount
+ * @returns {string}
+ */
+function cardAmountFromAch(baseAmount) {
+  if (baseAmount == null || isNaN(baseAmount)) return "0.00"
+  return formatCheckoutAmount((baseAmount + 0.3) / 0.971)
 }
 
 function setupLoginModalEvents() {
@@ -111,6 +156,26 @@ function initializeStudentInfoAccordion() {
 }
 
 /**
+ * Move the checkout stepper to student details after a member is signed in.
+ * Logged-out visitors stay on the create-account step.
+ * @param {boolean} isLoggedIn
+ */
+function updateOnlineClassCheckoutStepper(isLoggedIn) {
+  var createAccount = document.getElementById("create-account-new")
+  var studentDetails = document.getElementById("student-details")
+  if (!createAccount || !studentDetails) return
+
+  if (isLoggedIn) {
+    createAccount.classList.remove("active")
+    studentDetails.classList.add("active")
+    return
+  }
+
+  createAccount.classList.add("active")
+  studentDetails.classList.remove("active")
+}
+
+/**
  * Read the current member for checkout.
  * Prefers NSDAuth.getMember() so Memberstack 2.0 customFields are used.
  * Falls back to the 2.0 client, then the 1.0 localStorage payload.
@@ -136,6 +201,7 @@ async function readCheckoutMember() {
       email: String(auth.email || current.email || "").trim(),
       firstName: customFields["first-name"] || "",
       lastName: customFields["last-name"] || "",
+      accountType: customFields["account-type"] || "",
       loggedIn: true,
     }
   }
@@ -150,6 +216,7 @@ async function readCheckoutMember() {
       email: stored.email || "",
       firstName: info["first-name"] || "",
       lastName: info["last-name"] || "",
+      accountType: info["account-type"] || "",
       loggedIn: true,
     }
   } catch (error) {
@@ -182,18 +249,20 @@ async function startCrazyEggIfLoggedIn() {
 // ─────────────────────────────────────────────────────────────────────
 
 document.addEventListener("DOMContentLoaded", async function () {
+  // Ignore a second start if the page boot runs more than once.
+  if (window.__nsdOnlineClassCheckoutStarted) return
+  window.__nsdOnlineClassCheckoutStarted = true
+
   startCrazyEggIfLoggedIn()
   localStorage.setItem("redirect_url", window.location.href)
 
   var query = window.location.search
   var urlPar = new URLSearchParams(query)
-  var product =
-    urlPar.get("productType") || urlPar.get("producttype") || "online-class"
   var grade_name = urlPar.get("grade_name") || ""
   var class_detail_id_raw = urlPar.get("class_detail_id") || ""
   var session_detail_id_raw = urlPar.get("session_detail_id") || ""
   var core_product_price = document.getElementById("core_product_price")
-  var programCategoryId = '{{wf {"path":"program-id","type":"Number"} }}'
+  var programCategoryId = ""
   var rendorCheckoutForm = true
 
   // iFrame mode detection — reuses already-parsed urlPar
@@ -317,8 +386,12 @@ document.addEventListener("DOMContentLoaded", async function () {
     return true
   }
 
+  /**
+   * Load the selected class, fill program name/price/dates, and draw time slots.
+   * @returns {Promise<object|null>}
+   */
   async function getClassOfferings() {
-    if (!class_detail_id || !session_detail_id) return
+    if (!class_detail_id || !session_detail_id) return null
 
     const { ok, data } = await preloadAllClassOfferings(
       class_detail_id,
@@ -327,7 +400,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
     if (!ok) {
       // Old session links redirect to the current session or class overview.
-      if (redirectClosedSessionCheckout(data)) return
+      if (redirectClosedSessionCheckout(data)) return null
 
       const gridContainer = document.querySelector(
         ".checkout_offering-grid-container"
@@ -341,9 +414,9 @@ document.addEventListener("DOMContentLoaded", async function () {
           "This class is no longer open for registration."
         gridContainer.appendChild(notice)
       }
-      return
+      return null
     }
-    if (!data.success || !data.classes || !data.classes.length) return
+    if (!data.success || !data.classes || !data.classes.length) return null
 
     const cls = data.classes[0]
     const className = cls.className || ""
@@ -355,8 +428,6 @@ document.addEventListener("DOMContentLoaded", async function () {
     const sessionBits = [term_name, cls.session_name, cls.year].filter(Boolean)
     const programText = `${className} (${sessionBits.join(" · ") || term_name})`
     const priceText = `$${price}`
-
-    console.log("programText", programText)
 
     const checkoutPaymentTitle = document.querySelector(
       "#checkout_payment_title"
@@ -377,148 +448,125 @@ document.addEventListener("DOMContentLoaded", async function () {
     const gridContainer = document.querySelector(
       ".checkout_offering-grid-container"
     )
-    if (!gridContainer) return
+    if (gridContainer) {
+      gridContainer.innerHTML = ""
 
-    gridContainer.innerHTML = ""
+      schedules.forEach(function (schedule) {
+        const class_offering_id = schedule.class_offering_id || ""
+        const day = schedule.day || ""
+        const totalSpots = schedule.total_spots || 0
+        const enrolledCount = schedule.enrolled_count || 0
+        const availableSpots =
+          schedule.available_spots != null
+            ? schedule.available_spots
+            : totalSpots - enrolledCount
 
-    schedules.forEach(function (schedule) {
-      const class_offering_id = schedule.class_offering_id || ""
-      const day = schedule.day || ""
-      const totalSpots = schedule.total_spots || 0
-      const enrolledCount = schedule.enrolled_count || 0
-      const availableSpots =
-        schedule.available_spots != null
-          ? schedule.available_spots
-          : totalSpots - enrolledCount
+        let stateClass = "available"
+        let message = ""
 
-      let stateClass = "available"
-      let message = ""
+        if (totalSpots > 0 && availableSpots <= 0) {
+          stateClass = "full"
+          message = "Seats for this class are full"
+        } else if (totalSpots > 0 && enrolledCount / totalSpots > 0.75) {
+          stateClass = "almost-full"
+          message = "Seats are almost full for this time slot."
+        }
 
-      if (totalSpots > 0 && availableSpots <= 0) {
-        stateClass = "full"
-        message = "Seats for this class are full"
-      } else if (totalSpots > 0 && enrolledCount / totalSpots > 0.75) {
-        stateClass = "almost-full"
-        message = "Seats are almost full for this time slot."
-      }
+        const wrapper = document.createElement("div")
+        wrapper.className = "checkout_offering-card-wrapper " + stateClass
+        wrapper.setAttribute("data-class-offering-id", class_offering_id)
 
-      const wrapper = document.createElement("div")
-      wrapper.className = "checkout_offering-card-wrapper " + stateClass
-      wrapper.setAttribute("data-class-offering-id", class_offering_id)
+        const card = document.createElement("div")
+        card.className = "checkout_offering-card"
+        if (stateClass === "almost-full") card.classList.add("almost-full-seat")
+        if (stateClass === "full") card.classList.add("slot-full")
 
-      const card = document.createElement("div")
-      card.className = "checkout_offering-card"
-      if (stateClass === "almost-full") card.classList.add("almost-full-seat")
-      if (stateClass === "full") card.classList.add("slot-full")
+        const timeTextEl = document.createElement("p")
+        timeTextEl.className = "checkout_offering-text"
+        timeTextEl.textContent = `${day} ${scheduleClockText(schedule, "start_time")} - ${scheduleClockText(schedule, "end_time")}`
 
-      const timeTextEl = document.createElement("p")
-      timeTextEl.className = "checkout_offering-text"
-      timeTextEl.textContent = `${day} ${scheduleClockText(schedule, "start_time")} - ${scheduleClockText(schedule, "end_time")}`
+        card.appendChild(timeTextEl)
+        wrapper.appendChild(card)
 
-      card.appendChild(timeTextEl)
-      wrapper.appendChild(card)
+        if (stateClass === "full" || stateClass === "almost-full") {
+          const infoTextEl = document.createElement("p")
+          infoTextEl.className = "checkout_offering-info-text"
+          infoTextEl.textContent = message
+          wrapper.appendChild(infoTextEl)
+        }
 
-      if (stateClass === "full" || stateClass === "almost-full") {
-        const infoTextEl = document.createElement("p")
-        infoTextEl.className = "checkout_offering-info-text"
-        infoTextEl.textContent = message
-        wrapper.appendChild(infoTextEl)
-      }
+        gridContainer.appendChild(wrapper)
 
-      gridContainer.appendChild(wrapper)
+        if (stateClass !== "full") {
+          card.addEventListener("click", function () {
+            document
+              .querySelectorAll(".checkout_offering-card")
+              .forEach((el) => el.classList.remove("slot-selected"))
+            document
+              .querySelectorAll(".checkout_offering-card-wrapper")
+              .forEach((el) => el.classList.remove("selected"))
+            card.classList.add("slot-selected")
+            wrapper.classList.add("selected")
+            window.selectedClassOfferingId = class_offering_id
+            programCategoryId = class_offering_id
+            if (
+              typeof renderer !== "undefined" &&
+              renderer &&
+              renderer.memberData
+            ) {
+              renderer.memberData.programCategoryId = class_offering_id
+            }
+            const paymentContainer = document.querySelector(
+              ".checkout-page_payment-option-container"
+            )
+            if (paymentContainer) paymentContainer.style.display = "block"
+          })
+        }
+      })
+    }
 
-      if (stateClass !== "full") {
-        card.addEventListener("click", function () {
-          document
-            .querySelectorAll(".checkout_offering-card")
-            .forEach((el) => el.classList.remove("slot-selected"))
-          document
-            .querySelectorAll(".checkout_offering-card-wrapper")
-            .forEach((el) => el.classList.remove("selected"))
-          card.classList.add("slot-selected")
-          wrapper.classList.add("selected")
-          window.selectedClassOfferingId = class_offering_id
-          programCategoryId = class_offering_id
-          if (
-            typeof renderer !== "undefined" &&
-            renderer &&
-            renderer.memberData
-          ) {
-            renderer.memberData.programCategoryId = class_offering_id
-          }
-          const paymentContainer = document.querySelector(
-            ".checkout-page_payment-option-container"
-          )
-          if (paymentContainer) paymentContainer.style.display = "block"
-        })
-      }
-    })
+    return cls
   }
 
-  getClassOfferings()
+  // Member id, name, and email come from the current Memberstack session.
+  var sessionMember = (await readCheckoutMember()) || {}
+  var isLoggedIn = !!(sessionMember && sessionMember.id)
+  updateOnlineClassCheckoutStepper(isLoggedIn)
+
+  // Load class name, price, dates, and time slots before checkout starts.
+  var classOffering = rendorCheckoutForm ? await getClassOfferings() : null
 
   // ── Program dates & pricing ──────────────────────────────────────
 
-  var programStartDate = ""
-  var programEndDate = ""
-  var residentialProgramDate =
-    '{{wf {"path":"date-residential-ld","type":"PlainText"} }}'
-  if (residentialProgramDate.includes(" - ")) {
-    var residentialdateParts = residentialProgramDate.split("-")
-    if (residentialdateParts.length === 2) {
-      programStartDate = residentialdateParts[0].trim()
-      programEndDate = residentialdateParts[1].trim()
-    }
-  } else {
-    programStartDate = residentialProgramDate.trim()
-    programEndDate = ""
-  }
-
-  var programDetailId = '{{wf {"path":"program-detail-id","type":"Number"} }}'
-  var achAmount = "0"
-  var cardAmount = "0"
-  var payLaterAmount = "0"
+  var programStartDate = (classOffering && classOffering.start_date) || ""
+  var programEndDate = (classOffering && classOffering.end_date) || ""
+  var programDetailId = class_detail_id || ""
+  var classPrice = parseFloat(
+    String((classOffering && classOffering.price) || "0").replace(/,/g, "")
+  )
+  if (isNaN(classPrice)) classPrice = 0
+  var achAmount = formatCheckoutAmount(classPrice)
+  var cardAmount = cardAmountFromAch(classPrice)
+  var payLaterAmount = "0.00"
+  var programName = (classOffering && classOffering.className) || "Online Class"
 
   if (core_product_price) {
-    if (product == "commuter" || product == "pf") {
-      $(".commuter-order-summary").css("display", "block")
-      $(".residential-order-summary").css("display", "none")
-      $(".commuter-form").css("display", "block")
-      $(".residential-form").css("display", "none")
-      $(".checkoutFormComPrice").css("display", "block")
-      $(".checkoutFormResPrice").css("display", "none")
-      core_product_price.value =
-        '{{wf {"path":"commuter-pf-bank-transfer-price","type":"PlainText"} }}'
-      achAmount =
-        '{{wf {"path":"commuter-pf-bank-transfer-price","type":"PlainText"} }}'
-      cardAmount =
-        '{{wf {"path":"commuter-pf-credit-card-price","type":"PlainText"} }}'
-      payLaterAmount =
-        '{{wf {"path":"commuter-pf-bnpl-price","type":"PlainText"} }}'
-    } else {
-      $(".commuter-order-summary").css("display", "none")
-      $(".residential-order-summary").css("display", "block")
-      $(".commuter-form").css("display", "none")
-      $(".residential-form").css("display", "block")
-      $(".checkoutFormComPrice").css("display", "none")
-      $(".checkoutFormResPrice").css("display", "block")
-      core_product_price.value =
-        '{{wf {"path":"residential-ld-bank-transfer-price","type":"PlainText"} }}'
-      achAmount =
-        '{{wf {"path":"residential-ld-bank-transfer-price","type":"PlainText"} }}'
-      cardAmount =
-        '{{wf {"path":"residential-ld-credit-card-price","type":"PlainText"} }}'
-      payLaterAmount =
-        '{{wf {"path":"residential-ld-bnpl-price","type":"PlainText"} }}'
-    }
+    core_product_price.value = achAmount
+  }
+
+  if (typeof $ !== "undefined") {
+    $(".commuter-order-summary").css("display", "none")
+    $(".residential-order-summary").css("display", "block")
+    $(".commuter-form").css("display", "none")
+    $(".residential-form").css("display", "block")
+    $(".checkoutFormComPrice").css("display", "none")
+    $(".checkoutFormResPrice").css("display", "block")
   }
 
   // ── Member data & renderer ───────────────────────────────────────
 
   const apiBaseUrl = `${window.NSD_API.ONLINE_CLASS_API_BASE}/`
 
-  // Member id, name, and email come from the current Memberstack session.
-  var sessionMember = (await readCheckoutMember()) || {}
   var webflowMemberId = sessionMember.id || ""
   var firstName = sessionMember.firstName || ""
   var lastName = sessionMember.lastName || ""
@@ -527,30 +575,25 @@ document.addEventListener("DOMContentLoaded", async function () {
   var memberData = {
     name: (firstName + " " + lastName).trim(),
     email: String(accountEmail || "").toLocaleLowerCase(),
-    programId: parseInt(programDetailId, 10),
-    programCategoryId: parseInt(programCategoryId, 10),
+    programId: programDetailId,
+    programCategoryId: programCategoryId,
     memberId: webflowMemberId,
     accountType: sessionMember.accountType || "",
-    productType:
-      product === "online_class"
-        ? "online_class"
-        : product == "supplementary"
-          ? "supplementary"
-          : "core",
-    programName: '{{wf {"path":"name","type":"PlainText"} }}',
+    productType: "online_class",
+    programName: programName,
     achAmount: achAmount,
     cardAmount: cardAmount,
     payLaterAmount: payLaterAmount,
     variant_type: 1,
     site_url: "https://www.nsdebatecamp.com/",
-    slug: '{{wf {"path":"slug","type":"PlainText"} }}',
-    hide_upsell: false /* In Webflow replace with: {{wf {"path":"hide-upsell","type":"Bool"} }} */,
+    slug: "online-class",
+    hide_upsell: false,
     programStartDate: programStartDate,
     programEndDate: programEndDate,
     isAdmin: true,
   }
 
-  if (product === "online_class" && rendorCheckoutForm) {
+  if (rendorCheckoutForm) {
     memberData.grade_name = grade_name || ""
     memberData.class_detail_id = class_detail_id || ""
     memberData.session_detail_id = session_detail_id || ""
@@ -568,53 +611,12 @@ document.addEventListener("DOMContentLoaded", async function () {
     allTabs[i].addEventListener(
       "click",
       function () {
-        var orderDetRes = $(".price-order-details")
-        var orderDetCom = $(".price-order-details")
-
-        if (core_product_price) {
-          if (this.classList.contains("bank-transfer-tab")) {
-            if (product == "commuter" || product == "pf") {
-              orderDetCom.html(
-                '${{wf {"path":"commuter-pf-bank-transfer-price","type":"PlainText"} }}'
-              )
-              core_product_price.value =
-                '{{wf {"path":"commuter-pf-bank-transfer-price","type":"PlainText"} }}'
-            } else {
-              orderDetRes.html(
-                '${{wf {"path":"residential-ld-bank-transfer-price","type":"PlainText"} }}'
-              )
-              core_product_price.value =
-                '{{wf {"path":"residential-ld-bank-transfer-price","type":"PlainText"} }}'
-            }
-          } else if (this.classList.contains("credit-card-tab")) {
-            if (product == "commuter" || product == "pf") {
-              orderDetCom.html(
-                '${{wf {"path":"commuter-pf-credit-card-price","type":"PlainText"} }}'
-              )
-              core_product_price.value =
-                '{{wf {"path":"commuter-pf-credit-card-price","type":"PlainText"} }}'
-            } else {
-              orderDetRes.html(
-                '${{wf {"path":"residential-ld-credit-card-price","type":"PlainText"} }}'
-              )
-              core_product_price.value =
-                '{{wf {"path":"residential-ld-credit-card-price","type":"PlainText"} }}'
-            }
-          } else if (this.classList.contains("pay-later")) {
-            if (product == "commuter" || product == "pf") {
-              orderDetCom.html(
-                '${{wf {"path":"commuter-pf-bnpl-price","type":"PlainText"} }}'
-              )
-              core_product_price.value =
-                '{{wf {"path":"commuter-pf-bnpl-price","type":"PlainText"} }}'
-            } else {
-              orderDetRes.html(
-                '${{wf {"path":"residential-ld-bnpl-price","type":"PlainText"} }}'
-              )
-              core_product_price.value =
-                '{{wf {"path":"residential-ld-bnpl-price","type":"PlainText"} }}'
-            }
-          }
+        // Online-class prices come from the class offering, including card fees.
+        if (
+          renderer &&
+          typeof renderer.updateOnlineClassPriceForTab === "function"
+        ) {
+          renderer.updateOnlineClassPriceForTab(this)
         }
 
         var suppProIdE = document.getElementById("suppProIds")
@@ -635,15 +637,17 @@ document.addEventListener("DOMContentLoaded", async function () {
     )
   }
 
-  $(".checkout-tab-link").removeClass("w--current")
-  $(".w-tab-pane").removeClass("w--tab-active")
+  if (typeof $ !== "undefined") {
+    $(".checkout-tab-link").removeClass("w--current")
+    $(".w-tab-pane").removeClass("w--tab-active")
+  }
 
   // ── Form validation ──────────────────────────────────────────────
 
   if (
     core_product_price &&
     accountEmail &&
-    jQuery &&
+    typeof jQuery !== "undefined" &&
     jQuery.fn &&
     jQuery.fn.validate
   ) {
@@ -698,3 +702,5 @@ document.addEventListener("DOMContentLoaded", async function () {
     )
   }
 })
+
+} // end load guard
