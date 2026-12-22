@@ -17,13 +17,14 @@ This folder contains utilities scripts used by NSD, including checkout customiza
 - `google_review_modal.js` – Eligibility checker and modal that invites recent students to leave a Google review after completing a program.
 - `instructor-attendance_new.js` – Instructor-facing check-in dashboard with filters, pagination, and session management controls.
 - `leaderboard_v1.js` – Comprehensive competition leaderboard that fetches member data, builds tabs, and tracks progress bars.
+- `login.js` – Login-page boot. Reads the Memberstack 2.0 session through `NSDAuth.getMember()` and sends an already signed-in member to `/portal/dashboard`.
 - `new_portal.js` – Primary NSD portal experience that aggregates forms, invoices, briefs, and supplementary data for the current season.
 - `new_registration_form.js` – Historical registration portal that lists every completed form and toggles paid/free resources.
 - `notification-count.js` – Fetches unread notifications and injects the badge count beside the bell icon.
 - `notification.js` – Full notification center with filtering, pagination, and read/unread tracking.
 - `nsd_global.css` – Shared styling for modals, navigation, and various responsive tweaks across the NSD portal.
 - `nsd_progessbar.css` – Dedicated CSS for the onboarding progress bar widget.
-- `payment_confirmation_v2.js` – Success-page logic that reads query params, shows supplementary upsells, and resets checkout UI states.
+- `payment_confirmation_v2.js` – Success-page boot for camp and online-class confirmation. Clears leftover checkout localStorage, reads the Memberstack 2.0 session through `NSDAuth.getMember()`, sends logged-out visitors to `/log-in`, loads supplementary upsells when that markup is present, and shows the portal button.
 - `polling-count.js` – Fetches polling assignments and updates the unread polling counter badge.
 - `polling.js` – Poll center UI that filters polls, paginates submissions, and highlights outstanding responses.
 - `portal-supp-program.js` – Supplementary program carousel/slider that fetches offerings, handles payments, and updates legacy student pricing.

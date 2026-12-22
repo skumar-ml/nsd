@@ -1,9 +1,9 @@
 /*
 Purpose: Success-page logic that reads query params, shows supplementary upsells, and resets checkout UI states.
 
-Brief Logic: Reads query parameters from URL to determine payment status. Displays supplementary program upsells and resets checkout UI states for next transaction.
+Brief Logic: Clears leftover checkout localStorage, then on DOMContentLoaded reads the Memberstack 2.0 session through NSDAuth and starts PaymentConfirmation. Logged-out visitors go to /log-in. Reads query parameters from URL to determine payment status. Displays supplementary program upsells and resets checkout UI states for next transaction.
 
-Are there any dependent JS files: No
+Are there any dependent JS files: nsd-auth.js (Bearer token for protected payment APIs)
 */
 /**
  *
@@ -32,6 +32,11 @@ class PaymentConfirmation {
     $suppPro = []
     // Initializes PaymentConfirmation instance and sets up event handlers
     constructor(webFlowMemberId, apiBaseUrl, site_url) {
+        // Ignore a second start if the page boot runs more than once.
+        if (window.__nsdPaymentConfirmationStarted) {
+            return
+        }
+        window.__nsdPaymentConfirmationStarted = true
         this.site_url = site_url
         this.webFlowMemberId = webFlowMemberId
         this.programId = this.getURLParam("programId")
@@ -50,6 +55,7 @@ class PaymentConfirmation {
     // Sets up the back button tab for the upsell modal
     setUpBackButtonTab() {
         var ibackbutton = document.getElementById("backbuttonstate")
+        if (!ibackbutton) return
         console.log("Value set", ibackbutton.value)
         if (ibackbutton.value == 1) {
             // initalize again slider
@@ -233,14 +239,16 @@ class PaymentConfirmation {
     eventHandlerForUpSellModal() {
         let upSellModalBtn = document.getElementById("upsellModalBtn1")
         var $this = this
-        upSellModalBtn.addEventListener("click", function (event) {
-            event.preventDefault()
-            if ($this.portal_home) {
-                window.location.href = $this.portal_home
-            } else {
-                console.warn("portal_home is not defined.")
-            }
-        })
+        if (upSellModalBtn) {
+            upSellModalBtn.addEventListener("click", function (event) {
+                event.preventDefault()
+                if ($this.portal_home) {
+                    window.location.href = $this.portal_home
+                } else {
+                    console.warn("portal_home is not defined.")
+                }
+            })
+        }
 
         // Showing up-sell modal content based on cart page modal variant
         if ($this.cart_page_variant != undefined) {
@@ -607,13 +615,16 @@ class PaymentConfirmation {
         let container2 = document.getElementById(
             "checkout-supplimentary-data-2",
         )
+        if (!container2) return
         let swiperSlideWrapper = container2.querySelector(
             ".you-might_slick-slider",
         )
+        if (!swiperSlideWrapper) return
         // loader icon code
         var spinner = document.getElementById("half-circle-spinner")
-        spinner.style.display = "block"
+        if (spinner) spinner.style.display = "block"
 
+        try {
         // Get the container element
         let apiData = await this.fetchData(
             "/getSupplementaryProgram/" + this.programId,
@@ -696,10 +707,15 @@ class PaymentConfirmation {
         this.buyNow()
         // loader icon code
 
-        spinner.style.display = "none"
+        if (spinner) spinner.style.display = "none"
         if (apiData.length == 0) {
             container2.style.display = "none"
             return
+        }
+        } catch (error) {
+            console.error("Unable to display supplementary programs:", error)
+        } finally {
+            if (spinner) spinner.style.display = "none"
         }
     }
     // Initializes Slick slider for "You Might" and "Why Families" sections
@@ -889,3 +905,58 @@ class PaymentConfirmation {
         return slideDiv // Return the updated slideDiv
     }
 }
+
+/**
+ * Clear checkout leftovers that the old confirmation head scripts removed.
+ * Runs as soon as this file loads so a refresh cannot reuse the completed cart.
+ */
+function clearPaymentConfirmationCheckoutStorage() {
+    localStorage.removeItem("locat")
+    localStorage.removeItem("checkOutData")
+    localStorage.removeItem("checkOutBasicData")
+}
+
+clearPaymentConfirmationCheckoutStorage()
+
+/**
+ * Show the portal button after the confirmation page has settled.
+ * The old embed waited 2.5 seconds, reloaded Memberstack 1.0, then displayed the button.
+ */
+function showPaymentConfirmationPortalButton() {
+    var portalButton =
+        document.getElementById("portal_button") ||
+        document.querySelector(".portal_button")
+    if (portalButton) {
+        portalButton.style.display = "block"
+    }
+}
+
+/**
+ * Start payment confirmation from the current Memberstack session.
+ * Uses NSDAuth.getMember(), which reads Memberstack 2.0 and falls back to 1.0.
+ * Camp confirmation loads supplementary upsells. Online-class confirmation
+ * only needs the session check and the delayed portal button.
+ */
+document.addEventListener("DOMContentLoaded", async function () {
+    // Confirmation pages need the logged-in member id for the upsell checkout.
+    if (!window.NSDAuth || typeof window.NSDAuth.getMember !== "function") {
+        console.error("Memberstack data is required for payment confirmation")
+        return
+    }
+    const member = await window.NSDAuth.getMember()
+    if (!member || !member.id) {
+        window.location.replace("/log-in")
+        return
+    }
+    // The camp success page is the only confirmation layout with upsell markup.
+    if (document.getElementById("checkout-supplimentary-data-2")) {
+        const siteUrl = window.location.origin + "/"
+        new PaymentConfirmation(
+            member.id,
+            window.NSD_API.PAYMENT_API_BASE,
+            siteUrl,
+        )
+    }
+    // Keep the old delay so account setup can finish before the portal button appears.
+    setTimeout(showPaymentConfirmationPortalButton, 2500)
+})
