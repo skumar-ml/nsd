@@ -1,7 +1,7 @@
 /*
-Purpose: Loader for the family member grid that fetches household profiles, sorts them, and wires edit actions.
+Purpose: Staging copy of the family member loader used by Add family Member Copy.
 
-Brief Logic: On DOMContentLoaded, reads Memberstack and starts FamilyMember. Fetches family data, clones Webflow row templates into .family-members-container, and wires add/edit/delete modals plus APIs. Add sends addParentEmail with the member login token.
+Brief Logic: On DOMContentLoaded, reads the Memberstack 2.0 session through NSDAuth and starts FamilyMember. Fetches family data, clones Webflow row templates when present, otherwise draws the current live family cards, and wires add/edit/delete modals plus APIs. Add sends addParentEmail with the member login token.
 
 Are there any dependent JS files: nsd-auth.js (Bearer token for protected API)
 */
@@ -57,8 +57,27 @@ class FamilyMember {
             child.remove()
         })
     }
+    /**
+     * Creates a DOM element with optional class and id attributes.
+     * Used by the current live family cards, which are built in script.
+     * @param {string} name
+     * @param {string} [className]
+     * @param {string} [idName]
+     * @returns {HTMLElement}
+     */
+    creEl(name, className, idName) {
+        var el = document.createElement(name)
+        if (className) {
+            el.className = className
+        }
+        if (idName) {
+            el.setAttribute("id", idName)
+        }
+        return el
+    }
     // Fetches and displays all family member data sorted with current member first.
-    // Clones the matching Webflow template for each member into .family-members-container.
+    // The redesigned page clones rows into .family-members-container.
+    // The current live page still uses .family-member-grid-wrapper cards.
     async displayFamilyMember() {
         var spinner = document.getElementById("half-circle-spinner")
         const familyContainer = document.querySelector(
@@ -76,15 +95,37 @@ class FamilyMember {
                 familyData || [],
                 this.memberId,
             )
-            if (!familyContainer) {
+            // Memberstack custom fields can arrive after the first session read.
+            const currentMember = familyData.find(
+                (member) => member && member.memberId == this.memberId,
+            )
+            if (currentMember && currentMember.accountType) {
+                this.accountType = currentMember.accountType
+                this.updateAddFamilyButton()
+            }
+            // Prefer the redesigned template list when that markup is published.
+            if (familyContainer) {
+                this.hideRowTemplates()
+                this.clearLiveFamilyRows(familyContainer)
+                familyData.forEach((element) => {
+                    const row = this.getFamilyMemberRow(element)
+                    if (row) familyContainer.appendChild(row)
+                })
+                return
+            }
+            // Live Webflow still renders the previous family cards.
+            const familyMemberWrapper = document.querySelector(
+                ".family-member-grid-wrapper",
+            )
+            if (!familyMemberWrapper) {
                 console.error("Family member list container was not found")
                 return
             }
-            this.hideRowTemplates()
-            this.clearLiveFamilyRows(familyContainer)
+            familyMemberWrapper.innerHTML = ""
             familyData.forEach((element) => {
-                const row = this.getFamilyMemberRow(element)
-                if (row) familyContainer.appendChild(row)
+                familyMemberWrapper.appendChild(
+                    this.getSingleFamilyData(element),
+                )
             })
         } finally {
             if (spinner) spinner.style.display = "none"
@@ -113,15 +154,15 @@ class FamilyMember {
             return `${month}/${day}/${year}`
         }
     }
-    // Determines the member type based on createdOn and itemId properties
+    /**
+     * Signed-up members have createdOn. Invites do not.
+     * CMS itemId is leftover data and is not used as signup state.
+     * @param {object} data
+     * @returns {string}
+     */
     getMemberType(data) {
-        let memberType = "sign-up"
-        if (!data.createdOn) {
-            memberType = "invited"
-        } else if (!data.itemId) {
-            memberType = "not-sign-up"
-        }
-        return memberType
+        if (!data || !data.createdOn) return "invited"
+        return "sign-up"
     }
     // Picks parent, student, or invited Webflow template for one member.
     getRowTemplateKey(data) {
@@ -148,7 +189,8 @@ class FamilyMember {
         const memberType = this.getMemberType(data)
         const isInvited = memberType == "invited"
         const canManage =
-            this.accountType == "parent" || this.memberId == data.memberId
+            String(this.accountType || "").toLowerCase() == "parent" ||
+            this.memberId == data.memberId
         var $this = this
 
         const row = template.cloneNode(true)
@@ -219,6 +261,78 @@ class FamilyMember {
         })
         return row
     }
+    // Builds one card for the current live family page markup.
+    getSingleFamilyData(data) {
+        const memberType = this.getMemberType(data)
+        const isInvited = memberType == "invited"
+        var $this = this
+        const familyMemberContainer = this.creEl(
+            "div",
+            "family-member-vertical-flex-container",
+        )
+
+        const nameParagraph = this.creEl("p", "dm-sans bold-text")
+        nameParagraph.innerHTML =
+            [data.firstName, data.lastName].filter(Boolean).join(" ") + "<br>"
+        familyMemberContainer.appendChild(nameParagraph)
+
+        const emailLink = this.creEl("a")
+        emailLink.href = "#"
+        emailLink.classList.add("any-link")
+        const emailParagraph = this.creEl("p", "dm-sans")
+        emailParagraph.textContent = data.email || ""
+        emailLink.appendChild(emailParagraph)
+        familyMemberContainer.appendChild(emailLink)
+
+        const roleParagraph = this.creEl("p", "dm-sans italics")
+        roleParagraph.innerHTML = isInvited
+            ? "Invited member<br>"
+            : (data.accountType || "") + "<br>"
+        familyMemberContainer.appendChild(roleParagraph)
+
+        const createdOnParagraph = this.creEl("p", "dm-sans")
+        createdOnParagraph.textContent = data.createdOn
+            ? "Created On - " + this.convertDate(data.createdOn)
+            : "Account not created yet"
+        familyMemberContainer.appendChild(createdOnParagraph)
+
+        const canManage =
+            String(this.accountType || "").toLowerCase() == "parent" ||
+            this.memberId == data.memberId
+        if (canManage) {
+            const btnColor = isInvited ? "red" : "transparent-red"
+            const editButton = this.creEl(
+                "a",
+                "main-button " + btnColor + " edit-btn w-button",
+            )
+            editButton.href = "#"
+            editButton.textContent = isInvited ? "Delete" : "Edit"
+            editButton.addEventListener("click", function (event) {
+                event.preventDefault()
+                $this.$editMemberData = data
+                if (!isInvited) {
+                    $this.updateSuppData(data)
+                    const addFamilyMemberEditModals = document.querySelector(
+                        ".add-family-member-edit-modal",
+                    )
+                    if (!addFamilyMemberEditModals) return
+                    addFamilyMemberEditModals.classList.add("show")
+                    addFamilyMemberEditModals.style.display = "flex"
+                    return
+                }
+                $this.openDeleteConfirmModal(data)
+            })
+            familyMemberContainer.appendChild(editButton)
+        } else {
+            const emptyEl = this.creEl(
+                "a",
+                "main-button transparent-red edit-btn w-button visibility-hidden",
+            )
+            emptyEl.innerHTML = "&nbsp"
+            familyMemberContainer.appendChild(emptyEl)
+        }
+        return familyMemberContainer
+    }
     // Opens the Webflow delete confirmation dialog for an invited member.
     openDeleteConfirmModal(data) {
         this.$pendingDeleteMember = data
@@ -278,30 +392,33 @@ class FamilyMember {
         var parentPhone = document.getElementById("parent-phone")
         var studentSchool = document.getElementById("Student-School")
         var studentGender = document.getElementById("Student-Gender")
-        if (data.accountType == "parent") {
-            parentPhone.closest("div").classList.remove("hide")
-            studentGrade.closest("div").classList.add("hide")
-        } else {
-            parentPhone.closest("div").classList.add("hide")
-            studentGrade.closest("div").classList.remove("hide")
-            if (!data.itemId) {
+        // Grade and phone come from Mongo profile fields. CMS itemId is unused.
+        var accountType = String((data && data.accountType) || "").toLowerCase()
+        if (accountType == "parent") {
+            if (parentPhone && parentPhone.closest("div")) {
+                parentPhone.closest("div").classList.remove("hide")
+            }
+            if (studentGrade && studentGrade.closest("div")) {
                 studentGrade.closest("div").classList.add("hide")
-            } else {
+            }
+        } else {
+            if (parentPhone && parentPhone.closest("div")) {
+                parentPhone.closest("div").classList.add("hide")
+            }
+            if (studentGrade && studentGrade.closest("div")) {
                 studentGrade.closest("div").classList.remove("hide")
             }
         }
 
         if (data != null) {
-            studentEmail.value = data.email
-            studentFirstName.value = data.firstName
-            studentLastName.value = data.lastName
+            if (studentEmail) studentEmail.value = data.email || ""
+            if (studentFirstName) studentFirstName.value = data.firstName || ""
+            if (studentLastName) studentLastName.value = data.lastName || ""
 
-            if (data.studentGrade) {
-                studentGrade.value = data.studentGrade
-            }
-            if (data.parentPhoneNumber) {
-                parentPhone.value = data.parentPhoneNumber
-            }
+            var grade = data.studentGrade || data.grade || ""
+            if (studentGrade && grade) studentGrade.value = grade
+            var phone = data.parentPhoneNumber || data.phoneNumber || ""
+            if (parentPhone && phone) parentPhone.value = phone
         }
     }
 
@@ -485,13 +602,15 @@ class FamilyMember {
                 $this.editMemberInfo($this.$editMemberData)
             })
         }
-        //only parent can invite the member
-        if ($this.accountType != "parent") {
-            let addFamilyMember = document.getElementById(
-                "add-family-member-btn",
-            )
-            if (addFamilyMember) addFamilyMember.style.display = "none"
-        }
+        this.updateAddFamilyButton()
+    }
+    // Show Add family member for parents and hide it for every other account.
+    updateAddFamilyButton() {
+        let addFamilyMember = document.getElementById("add-family-member-btn")
+        if (!addFamilyMember) return
+        const isParent =
+            String(this.accountType || "").toLowerCase() == "parent"
+        addFamilyMember.style.display = isParent ? "" : "none"
     }
     // Opens the add modal and closes add/edit/delete modals from Webflow close links.
     bindFamilyModals() {
@@ -666,26 +785,23 @@ class FamilyMember {
     }
 }
 
-// Reads Memberstack from localStorage and starts the family member page.
-function getFamilyMemberstackData() {
-    try {
-        const raw = localStorage.getItem("memberstack")
-        if (!raw) return null
-        return JSON.parse(raw)
-    } catch (error) {
-        console.error("Unable to parse memberstack data:", error)
-        return null
-    }
-}
-
-document.addEventListener("DOMContentLoaded", function () {
-    const memberstackData = getFamilyMemberstackData()
-    if (!memberstackData || !memberstackData.information) {
+/**
+ * Start the family member page from the current Memberstack session.
+ * Uses NSDAuth.getMember(), which reads Memberstack 2.0 and falls back to 1.0.
+ */
+document.addEventListener("DOMContentLoaded", async function () {
+    // Family pages need the logged-in member id and account type.
+    if (!window.NSDAuth || typeof window.NSDAuth.getMember !== "function") {
         console.error("Memberstack data is required for family members")
         return
     }
+    const member = await window.NSDAuth.getMember()
+    if (!member || !member.id) {
+        window.location.replace("/log-in")
+        return
+    }
     new FamilyMember({
-        memberId: memberstackData.information.id,
-        accountType: memberstackData.information["account-type"],
+        memberId: member.id,
+        accountType: member.accountType,
     })
 })

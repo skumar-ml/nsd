@@ -6,9 +6,9 @@ where the parent can manage / cancel their NSD Briefs subscription.
 
 Are there any dependent JS files: nsd-auth.js (Bearer token for protected API;
 same as the other portal scripts). Member context (memberId + accountEmail) is
-passed in by the Webflow page embed, exactly like NSDPortal / BriefManager.
+passed in by dashboard.js, exactly like NSDPortal / BriefManager.
 
-Usage (in the portal dashboard Webflow page embed, where member data is in scope):
+Usage (dashboard.js calls this after it resolves the signed-in member):
 
     initManageSubscriptionButton({
         memberId: MEMBER_ID,          // same value passed to NSDPortal

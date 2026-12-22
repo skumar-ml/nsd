@@ -8,21 +8,26 @@ This folder contains utilities scripts used by NSD, including checkout customiza
 - `add_family.js` – Loader for the family member grid that fetches household profiles, sorts them, and wires edit actions.
 - `attendance-leaderboard.js` – Renders the attendance leaderboard grid showing lab names and their current scores.
 - `attendance_new.js` – Student self check-in UI that filters sessions, shows lab availability, and submits attendance.
-- `briefs-events-checkout.js` – Multi-step checkout wizard for briefs/events that pulls inventory, handles accordions, and updates totals.
+- `briefs-events-checkout.js` – Briefs checkout boot. Reads the Memberstack 2.0 session through `NSDAuth.getMember()`, starts the multi-step checkout for a signed-in member, and updates totals from the selected briefs and events.
 - `check-member.js` – Lightweight membership verifier that hits the checkMemberExist API and fills status fields.
+- `dashboard.js` – Portal dashboard boot script. Reads the Memberstack 2.0 member through `NSDAuth.getMember()`, then starts portal, briefs, supplementary programs, sign-in activity, and profile widgets.
 - `checkout_with_abandoned.js` – Full checkout experience with abandoned-cart recovery plus briefs upsell modal management.
+- `ui/ui_oc_checkout.js` – Online-class checkout boot. Reads the Memberstack 2.0 session through `NSDAuth.getMember()`, updates the create-account / student-details stepper, loads class offerings, and starts `CheckOutWebflow`.
+- `ui/ui_camp_checkout.js` – Camp cart checkout boot. Reads the Memberstack 2.0 session through `NSDAuth.getMember()`, uses the CMS values Webflow substitutes on the cart template, updates the stepper, and starts `CheckOutWebflow`.
+- `checkout_with_abandoned_onlineclass.js` – Online-class checkout flow, including saved students, class-slot selection, and Stripe checkout URLs.
 - `coach-portal.js` – Coach resource loader that maps camp IDs to schedules and injects uploaded materials for the instructor portal.
 - `competition.js` – Builds accordion views of competition standings, sorting events and team point totals.
 - `google_review_modal.js` – Eligibility checker and modal that invites recent students to leave a Google review after completing a program.
 - `instructor-attendance_new.js` – Instructor-facing check-in dashboard with filters, pagination, and session management controls.
 - `leaderboard_v1.js` – Comprehensive competition leaderboard that fetches member data, builds tabs, and tracks progress bars.
+- `login.js` – Login-page boot. Reads the Memberstack 2.0 session through `NSDAuth.getMember()` and sends an already signed-in member to `/portal/dashboard`.
 - `new_portal.js` – Primary NSD portal experience that aggregates forms, invoices, briefs, and supplementary data for the current season.
-- `new_registration_form.js` – Historical registration portal that lists every completed form and toggles paid/free resources.
+- `new_registration_form.js` – Registration portal boot. Reads the Memberstack 2.0 session through `NSDAuth.getMember()`, sends logged-out visitors to `/log-in`, lists completed forms, and toggles paid/free resources.
 - `notification-count.js` – Fetches unread notifications and injects the badge count beside the bell icon.
 - `notification.js` – Full notification center with filtering, pagination, and read/unread tracking.
 - `nsd_global.css` – Shared styling for modals, navigation, and various responsive tweaks across the NSD portal.
 - `nsd_progessbar.css` – Dedicated CSS for the onboarding progress bar widget.
-- `payment_confirmation_v2.js` – Success-page logic that reads query params, shows supplementary upsells, and resets checkout UI states.
+- `payment_confirmation_v2.js` – Success-page boot for camp and online-class confirmation. Clears leftover checkout localStorage, reads the Memberstack 2.0 session through `NSDAuth.getMember()`, sends logged-out visitors to `/log-in`, loads supplementary upsells when that markup is present, and shows the portal button.
 - `polling-count.js` – Fetches polling assignments and updates the unread polling counter badge.
 - `polling.js` – Poll center UI that filters polls, paginates submissions, and highlights outstanding responses.
 - `portal-supp-program.js` – Supplementary program carousel/slider that fetches offerings, handles payments, and updates legacy student pricing.
@@ -38,20 +43,15 @@ This folder contains utilities scripts used by NSD, including checkout customiza
 
 ## Auth (Memberstack Bearer token)
 
-Protected backend endpoints require a Memberstack 1.0 JWT. Load these in the Webflow **site-wide Header** custom code (order matters):
+Protected backend endpoints require a Memberstack JWT. Load `nsd-auth.js` in the Webflow **site-wide Header** custom code, before any feature script that calls AWS APIs.
 
-1. Your existing token helper:
-```html
-<script>
-  async function getAuthToken() {
-    await window.MemberStack.onReady;
-    return await window.MemberStack.getToken();
-  }
-</script>
-```
-2. Then `nsd-auth.js` (before any feature script that calls AWS APIs).
+`NSDAuth.getToken()` reads the Memberstack 2.0 session with `window.$memberstackDom.getMemberCookie()`. The same function is also published as `window.getAuthToken()` so older Webflow embeds can keep calling that name. `NSDAuth.getMember()` reads the current member with `getCurrentMember()` and normalizes `id`, `auth.email`, and `customFields` (`first-name`, `last-name`, `account-type`).
 
-Feature scripts call `NSDAuth.authFetch(...)` or `NSDAuth.authorizeXhr(xhr)` before `send()`.
+While a page still loads Memberstack 1.0, the same helpers fall back to `MemberStack.getToken()` and `localStorage.memberstack`.
+
+Feature scripts call `NSDAuth.authFetch(...)` or `NSDAuth.authorizeXhr(xhr)` before `send()`. Family, checkout, and registration scripts read member data through `NSDAuth.getMember()`. `NSDAuth.resolveMemberId(id)` keeps the Memberstack member id from the page embed and uses the session id when the embed omitted it.
+
+Family rows and profile forms treat a member with `createdOn` as signed up, including members that have no CMS `itemId`. Student grade stays visible from Mongo `grade` data.
 
 **Left unauthenticated (public by design):** `checkMemberExist` / signup, online-class catalog, trial-class funnel, and `getBriefDetails` (briefs catalog).
 
