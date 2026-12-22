@@ -1199,8 +1199,14 @@ class CheckOutWebflow extends BriefsUpsellModal {
             if (!response.ok) {
                 throw new Error("Network response was not ok")
             }
-            const data = await response.json()
-            return data
+            // Some NSD endpoints return the plain text "No data Found"
+            // instead of JSON. Treat that empty result as an empty list.
+            const text = await response.text()
+            const trimmed = String(text || "").trim()
+            if (!trimmed || trimmed === "No data Found") {
+                return []
+            }
+            return JSON.parse(trimmed)
         } catch (error) {
             console.error("Error fetching data:", error)
             throw error
@@ -1923,36 +1929,51 @@ class CheckOutWebflow extends BriefsUpsellModal {
     // Update Basic data after reload
     updateBasicData() {
         var checkoutJson = localStorage.getItem("checkOutBasicData")
-        if (checkoutJson != undefined) {
-            var paymentData = JSON.parse(checkoutJson)
-            var studentFirstName = document.getElementById("Student-First-Name")
-            var studentLastName = document.getElementById("Student-Last-Name")
-            var studentEmail = document.getElementById("Student-Email")
-            var studentGrade = document.getElementById("Student-Grade")
-            var studentSchool = document.getElementById("Student-School")
-            var studentGender = document.getElementById("Student-Gender")
+        // Nothing to restore when the saved student payload is missing.
+        if (!checkoutJson) {
+            return
+        }
+        var paymentData
+        try {
+            paymentData = JSON.parse(checkoutJson)
+        } catch (error) {
+            console.error("Unable to parse saved checkout student data:", error)
+            return
+        }
+        if (!paymentData || typeof paymentData !== "object") {
+            return
+        }
 
+        // Memberstack 2.0 can omit the student form until the visitor logs in.
+        var studentFirstName = document.getElementById("Student-First-Name")
+        var studentLastName = document.getElementById("Student-Last-Name")
+        var studentEmail = document.getElementById("Student-Email")
+        var studentGrade = document.getElementById("Student-Grade")
+        var studentSchool = document.getElementById("Student-School")
+        var studentGender = document.getElementById("Student-Gender")
+
+        // Write each saved value only when that input is actually on the page.
+        if (studentEmail && paymentData.studentEmail != null) {
             studentEmail.value = paymentData.studentEmail
-
+        }
+        if (studentFirstName && paymentData.firstName != null) {
             studentFirstName.value = paymentData.firstName
-
+        }
+        if (studentLastName && paymentData.lastName != null) {
             studentLastName.value = paymentData.lastName
-
-            if (paymentData.grade) {
-                studentGrade.value = paymentData.grade
-            }
-
-            if (paymentData.school) {
-                studentSchool.value = paymentData.school
-            }
-
-            if (paymentData.gender) {
-                studentGender.value = paymentData.gender
-            }
-            var checkbox2 = document.getElementById("checkbox-2")
-            if (!checkbox2.checked) {
-                checkbox2.checked = !checkbox2.checked
-            }
+        }
+        if (studentGrade && paymentData.grade) {
+            studentGrade.value = paymentData.grade
+        }
+        if (studentSchool && paymentData.school) {
+            studentSchool.value = paymentData.school
+        }
+        if (studentGender && paymentData.gender) {
+            studentGender.value = paymentData.gender
+        }
+        var checkbox2 = document.getElementById("checkbox-2")
+        if (checkbox2 && !checkbox2.checked) {
+            checkbox2.checked = true
         }
     }
     // After API response we call the createMakeUpSession method to manipulate student data
@@ -1970,7 +1991,9 @@ class CheckOutWebflow extends BriefsUpsellModal {
             }
             // loader icon code
             var spinner = document.getElementById("half-circle-spinner")
-            spinner.style.display = "block"
+            if (spinner) {
+                spinner.style.display = "block"
+            }
 
             // Setup back button for browser and stripe checkout page
             //this.setUpBackButtonTab();
@@ -1980,13 +2003,17 @@ class CheckOutWebflow extends BriefsUpsellModal {
             if (this.memberData.productType == "supplementary") {
                 this.updateSuppData()
             }
-            // Hide spinner
-            spinner.style.display = "none"
             this.displaySupplementaryProgram()
             this.updateOldStudentList()
             this.eventForPayNowBtn()
         } catch (error) {
-            console.error("Error rendering random number:", error)
+            console.error("Error rendering checkout data:", error)
+        } finally {
+            // Always hide the overlay, including when restore throws.
+            var spinnerToHide = document.getElementById("half-circle-spinner")
+            if (spinnerToHide) {
+                spinnerToHide.style.display = "none"
+            }
         }
     }
 
