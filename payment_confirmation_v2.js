@@ -50,6 +50,53 @@ class PaymentConfirmation {
         this.setUpBackButtonTab()
         this.eventHandlerForUpSellModal()
         this.displaySupplementaryProgram()
+        this.bindCheckoutUiRestore()
+    }
+    /**
+     * Restore a supplementary Buy Now button after a failed checkout.
+     * @param {HTMLElement} button
+     * @param {string} [message]
+     */
+    restoreSupplementaryBuyNowButton(button, message) {
+        if (button) {
+            button.textContent = "Buy Now"
+            button.classList.remove("disabled")
+            const parent = button.closest(".button_add-to-card")
+            const checkbox = parent && parent.querySelector(".suppCheckbox")
+            if (checkbox) {
+                checkbox.checked = false
+            }
+        }
+        if (message) {
+            alert(message)
+        }
+    }
+    /**
+     * Restore every supplementary Buy Now button, including after browser Back from Stripe.
+     * @param {string} [message]
+     */
+    restoreAllSupplementaryBuyNowButtons(message) {
+        const addToCartButtons = document.querySelectorAll(".add-to-card")
+        addToCartButtons.forEach((button) => {
+            this.restoreSupplementaryBuyNowButton(button)
+        })
+        if (message) {
+            alert(message)
+        }
+    }
+    /**
+     * Reset Processing state when the parent returns from Stripe with the Back button.
+     */
+    bindCheckoutUiRestore() {
+        var $this = this
+        if (window.__nsdConfirmationSuppCheckoutUiRestoreBound) {
+            return
+        }
+        window.__nsdConfirmationSuppCheckoutUiRestoreBound = true
+        window.addEventListener("pageshow", function () {
+            // pageshow also fires on first load; restore is harmless then.
+            $this.restoreAllSupplementaryBuyNowButtons()
+        })
     }
 
     // Sets up the back button tab for the upsell modal
@@ -531,21 +578,24 @@ class PaymentConfirmation {
                     if (checkbox) {
                         // Toggle the checkbox state
                         checkbox.checked = !checkbox.checked
+                        // Update the button text before the request so a fast failure can restore it.
+                        button.textContent = checkbox.checked
+                            ? "Processing..."
+                            : "Buy Now"
+                        button.classList.toggle("disabled", checkbox.checked)
                         if (checkbox.checked) {
                             let programId =
                                     checkbox.getAttribute("programdetailid"),
                                 programName =
                                     checkbox.getAttribute("programName"),
                                 amount = checkbox.value
-                            $this.getPaymentUrl(programId, programName, amount)
+                            $this.getPaymentUrl(
+                                programId,
+                                programName,
+                                amount,
+                                button,
+                            )
                         }
-                        // Update the button text based on the checkbox state
-                        button.textContent = checkbox.checked
-                            ? "Processing..."
-                            : "Buy Now"
-
-                        // Optional: Add or remove a disabled class (if needed)
-                        button.classList.toggle("disabled", checkbox.checked)
                     }
                 }
             })
@@ -560,7 +610,7 @@ class PaymentConfirmation {
         return urlParams.get(name)
     }
     // Creates a checkout URL for supplementary program payment
-    getPaymentUrl(programId, programName, amount) {
+    getPaymentUrl(programId, programName, amount, button) {
         // Define the data to be sent in the POST request
         const data = {
             sessionId: this.sessionId,
@@ -597,16 +647,26 @@ class PaymentConfirmation {
             })
             .then((data) => {
                 console.log("Success:", data) // Handle the JSON data
-                if (data.success) {
+                if (data && data.success && data.cardUrl) {
                     console.log(data.cardUrl)
                     window.location.href = data.cardUrl
+                    return
                 }
+                // Success without a Stripe URL used to leave Buy Now on Processing.
+                this.restoreSupplementaryBuyNowButton(
+                    button,
+                    "Something went wrong. Please try again later.",
+                )
             })
             .catch((error) => {
                 console.error(
                     "There was a problem with the fetch operation:",
                     error,
-                ) // Handle errors
+                )
+                this.restoreSupplementaryBuyNowButton(
+                    button,
+                    "Something went wrong. Please try again later.",
+                )
             })
     }
 
