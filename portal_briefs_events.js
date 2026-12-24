@@ -45,7 +45,38 @@ class BriefManager {
         this.checkEmptyState()
         this.bindEvents()
         this.updateAllElements()
+        this.bindCheckoutUiRestore()
         await this.initializeUpsell()
+    }
+    /**
+     * Restore Enroll Now buttons after a failed checkout or browser Back from Stripe.
+     * @param {string} [message]
+     */
+    restoreEnrollButtons(message) {
+        const enrollButtons = document.querySelectorAll(".enroll-now")
+        if (enrollButtons && enrollButtons.length > 0) {
+            enrollButtons.forEach((enrollButton) => {
+                enrollButton.innerHTML = "Enroll Now"
+                enrollButton.style.pointerEvents = "auto"
+            })
+        }
+        if (message) {
+            alert(message)
+        }
+    }
+    /**
+     * Reset Processing state when the parent returns from Stripe with the Back button.
+     */
+    bindCheckoutUiRestore() {
+        var self = this
+        if (window.__nsdPortalBriefsCheckoutUiRestoreBound) {
+            return
+        }
+        window.__nsdPortalBriefsCheckoutUiRestoreBound = true
+        window.addEventListener("pageshow", function () {
+            // pageshow also fires on first load; restore is harmless then.
+            self.restoreEnrollButtons()
+        })
     }
 
     /**
@@ -425,6 +456,9 @@ class BriefManager {
 
         xhr.onload = function () {
             try {
+                if (xhr.status < 200 || xhr.status >= 300) {
+                    throw new Error("Payment processing failed. Please try again.")
+                }
                 const responseText = JSON.parse(xhr.responseText)
                 console.log("Payment response:", responseText)
 
@@ -436,48 +470,26 @@ class BriefManager {
                     } else if (responseText.achUrl && !isCreditCardSelected) {
                         window.location = responseText.achUrl
                     } else {
-                        alert("Something went wrong. Please try again later.")
-                        // Reset button state
-                        if (enrollButtons && enrollButtons.length > 0) {
-                            enrollButtons.forEach((enrollButton) => {
-                                enrollButton.innerHTML = "Enroll Now"
-                                enrollButton.style.pointerEvents = "auto"
-                            })
-                        }
+                        self.restoreEnrollButtons(
+                            "Something went wrong. Please try again later.",
+                        )
                     }
                 } else {
-                    alert("Payment processing failed. Please try again.")
-                    // Reset button state
-                    if (enrollButtons && enrollButtons.length > 0) {
-                        enrollButtons.forEach((enrollButton) => {
-                            enrollButton.innerHTML = "Enroll Now"
-                            enrollButton.style.pointerEvents = "auto"
-                        })
-                    }
+                    self.restoreEnrollButtons(
+                        "Payment processing failed. Please try again.",
+                    )
                 }
             } catch (error) {
                 console.error("Error parsing response:", error)
-                alert("An error occurred. Please try again.")
-                // Reset button state
-                if (enrollButtons && enrollButtons.length > 0) {
-                    enrollButtons.forEach((enrollButton) => {
-                        enrollButton.innerHTML = "Enroll Now"
-                        enrollButton.style.pointerEvents = "auto"
-                    })
-                }
+                self.restoreEnrollButtons("An error occurred. Please try again.")
             }
         }
 
         xhr.onerror = function () {
             console.error("Network error occurred")
-            alert("Network error. Please check your connection and try again.")
-            // Reset button state
-            if (enrollButtons && enrollButtons.length > 0) {
-                enrollButtons.forEach((enrollButton) => {
-                    enrollButton.innerHTML = "Enroll Now"
-                    enrollButton.style.pointerEvents = "auto"
-                })
-            }
+            self.restoreEnrollButtons(
+                "Network error. Please check your connection and try again.",
+            )
         }
 
         NSDAuth.authorizeXhr(xhr)
@@ -486,12 +498,9 @@ class BriefManager {
             })
             .catch(function (err) {
                 console.error("brief event checkout auth failed:", err)
-                if (enrollButtons && enrollButtons.length > 0) {
-                    enrollButtons.forEach((enrollButton) => {
-                        enrollButton.innerHTML = "Enroll Now"
-                        enrollButton.style.pointerEvents = "auto"
-                    })
-                }
+                self.restoreEnrollButtons(
+                    "Something went wrong. Please try again later.",
+                )
             })
     }
     /**
