@@ -50,7 +50,53 @@ class NSDPortal {
       if (member && member.email) this.accountEmail = member.email
     }
     this.cacheTemplates()
+    this.bindCheckoutUiRestore()
     await this.loadPortalData()
+  }
+
+  /**
+   * Restore an invoice pay link after a failed checkout or browser Back from Stripe.
+   * @param {HTMLElement} span
+   * @param {string} linkTitle
+   * @param {string} [message]
+   */
+  restoreInvoicePaymentLink(span, linkTitle, message) {
+    if (span) {
+      const textEl = span.querySelector(".dm-sans") || span
+      const restoredTitle = linkTitle || span.dataset.originalTitle || "Pay"
+      if (textEl === span) {
+        span.innerHTML = `<div class='dm-sans opacity-70'>${restoredTitle}</div>`
+      } else {
+        textEl.textContent = restoredTitle
+      }
+      span.style.pointerEvents = ""
+    }
+    if (message) {
+      alert(message)
+    }
+  }
+
+  /**
+   * Reset invoice pay links that were left on Processing after a cancelled checkout.
+   */
+  bindCheckoutUiRestore() {
+    const $this = this
+    if (window.__nsdPortalInvoiceCheckoutUiRestoreBound) {
+      return
+    }
+    window.__nsdPortalInvoiceCheckoutUiRestoreBound = true
+    window.addEventListener("pageshow", function () {
+      // Only restore links the parent clicked; real invoice Processing status stays.
+      document
+        .querySelectorAll("[data-invoice-checkout-started='true']")
+        .forEach((link) => {
+          $this.restoreInvoicePaymentLink(
+            link,
+            link.dataset.originalTitle || "",
+          )
+          delete link.dataset.invoiceCheckoutStarted
+        })
+    })
   }
 
   /**
@@ -1654,6 +1700,8 @@ class NSDPortal {
         paymentLink.addEventListener("click", function (e) {
           e.preventDefault()
           const textEl = paymentLink.querySelector(".dm-sans") || paymentLink
+          paymentLink.dataset.originalTitle = link.title
+          paymentLink.dataset.invoiceCheckoutStarted = "true"
           textEl.textContent = "Processing..."
           $this.initializeStripePayment(
             invoice.invoice_id,
@@ -1703,6 +1751,7 @@ class NSDPortal {
     paymentType,
     paymentId,
   ) {
+    try {
     const centAmount = (amount * 100).toFixed(2)
     const session = this.allSessions.find((s) => {
       const sessionPaymentId =
@@ -1736,25 +1785,61 @@ class NSDPortal {
     const $this = this
     xhr.open("POST", this.paymentApiBase + "/createCheckoutUrlForInvoice", true)
     xhr.withCredentials = false
+    xhr.onerror = function () {
+      console.error("createCheckoutUrlForInvoice network error")
+      $this.restoreInvoicePaymentLink(
+        span,
+        link_title,
+        "Network error. Please check your connection and try again.",
+      )
+    }
     NSDAuth.authorizeXhr(xhr)
       .then(function () {
         xhr.send(JSON.stringify(data))
       })
       .catch(function (err) {
         console.error("createCheckoutUrlForInvoice auth failed:", err)
+        $this.restoreInvoicePaymentLink(
+          span,
+          link_title,
+          "Something went wrong. Please try again later.",
+        )
       })
     xhr.onload = function () {
       try {
+        if (xhr.status < 200 || xhr.status >= 300) {
+          throw new Error("Payment processing failed. Please try again.")
+        }
         const responseText = JSON.parse(xhr.responseText)
-        if (responseText.success) {
+        if (responseText.success && responseText.stripe_url) {
           if (span) {
             span.innerHTML = `<div class='dm-sans opacity-70'>${link_title}</div>`
           }
           window.location.href = responseText.stripe_url
+          return
         }
+        // Missing Stripe URL or unsuccessful response used to leave the link on Processing.
+        $this.restoreInvoicePaymentLink(
+          span,
+          link_title,
+          "Something went wrong. Please try again later.",
+        )
       } catch (error) {
         console.error("Error processing payment response:", error)
+        $this.restoreInvoicePaymentLink(
+          span,
+          link_title,
+          "An error occurred. Please try again.",
+        )
       }
+    }
+    } catch (error) {
+      console.error("Unable to start invoice checkout:", error)
+      this.restoreInvoicePaymentLink(
+        span,
+        link_title,
+        "Something went wrong. Please try again later.",
+      )
     }
   }
 
@@ -1986,6 +2071,8 @@ class NSDPortal {
             ? "paypal"
             : "other"
         const linkTitle = this.textContent.trim()
+        this.dataset.originalTitle = linkTitle
+        this.dataset.invoiceCheckoutStarted = "true"
 
         // Update link text to show processing
         this.innerHTML = '<div class="dm-sans opacity-70">Processing...</div>'

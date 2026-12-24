@@ -588,6 +588,37 @@ class BriefsEventsCheckout {
         console.log("BriefsCheckout initialized")
         this.setupNavigation()
         this.setInitialState()
+        this.bindCheckoutUiRestore()
+    }
+    /**
+     * Restore Pay Now buttons after a failed checkout or browser Back from Stripe.
+     * @param {string} [message]
+     */
+    restorePayNowButtons(message) {
+        const payNowButtons = document.querySelectorAll(
+            '[data-briefs-checkout="pay-now"], #pay-now-link-3',
+        )
+        payNowButtons.forEach((element) => {
+            element.innerHTML = "Pay Now"
+            element.style.pointerEvents = "auto"
+        })
+        if (message) {
+            alert(message)
+        }
+    }
+    /**
+     * Reset Processing state when the parent returns from Stripe with the Back button.
+     */
+    bindCheckoutUiRestore() {
+        var self = this
+        if (window.__nsdBriefsCheckoutUiRestoreBound) {
+            return
+        }
+        window.__nsdBriefsCheckoutUiRestoreBound = true
+        window.addEventListener("pageshow", function () {
+            // pageshow also fires on first load; restore is harmless then.
+            self.restorePayNowButtons()
+        })
     }
 
     // Sets up accordion functionality with default selection and event listeners
@@ -1476,6 +1507,9 @@ class BriefsEventsCheckout {
 
         xhr.onload = function () {
             try {
+                if (xhr.status < 200 || xhr.status >= 300) {
+                    throw new Error("Payment processing failed. Please try again.")
+                }
                 const responseText = JSON.parse(xhr.responseText)
                 console.log("Payment response:", responseText)
 
@@ -1487,35 +1521,27 @@ class BriefsEventsCheckout {
                     } else if (responseText.achUrl && !isCreditCardSelected) {
                         window.location = responseText.achUrl
                     } else {
-                        alert("Something went wrong. Please try again later.")
+                        // Success without a Stripe URL used to leave Pay Now on Processing.
+                        self.restorePayNowButtons(
+                            "Something went wrong. Please try again later.",
+                        )
                     }
                 } else {
-                    alert("Payment processing failed. Please try again.")
-                    // Reset button states
-                    payNowButtons.forEach((element) => {
-                        element.innerHTML = "Pay Now"
-                        element.style.pointerEvents = "auto"
-                    })
+                    self.restorePayNowButtons(
+                        "Payment processing failed. Please try again.",
+                    )
                 }
             } catch (error) {
                 console.error("Error parsing response:", error)
-                alert("An error occurred. Please try again.")
-                // Reset button states
-                payNowButtons.forEach((element) => {
-                    element.innerHTML = "Pay Now"
-                    element.style.pointerEvents = "auto"
-                })
+                self.restorePayNowButtons("An error occurred. Please try again.")
             }
         }
 
         xhr.onerror = function () {
             console.error("Network error occurred")
-            alert("Network error. Please check your connection and try again.")
-            // Reset button states
-            payNowButtons.forEach((element) => {
-                element.innerHTML = "Pay Now"
-                element.style.pointerEvents = "auto"
-            })
+            self.restorePayNowButtons(
+                "Network error. Please check your connection and try again.",
+            )
         }
 
         NSDAuth.authorizeXhr(xhr)
@@ -1524,10 +1550,9 @@ class BriefsEventsCheckout {
             })
             .catch(function (err) {
                 console.error("brief checkout auth failed:", err)
-                payNowButtons.forEach((element) => {
-                    element.innerHTML = "Pay Now"
-                    element.style.pointerEvents = "auto"
-                })
+                self.restorePayNowButtons(
+                    "Something went wrong. Please try again later.",
+                )
             })
     }
     // Activates the specified breadcrumb step in the checkout process

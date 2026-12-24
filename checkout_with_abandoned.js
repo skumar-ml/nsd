@@ -806,6 +806,14 @@ class CheckOutWebflow extends BriefsUpsellModal {
     $initCheckout = null
     $selectedProgram = []
     $isAboundedProgram = false
+    // Snapshot of add-on IDs used when the current Stripe URLs were created.
+    $checkoutCartSnapshot = null
+    // Blocks a second Pay Now click while a redirect is already in progress.
+    $paymentRedirectInFlight = false
+    // Restores Pay Now if Stripe never opens after a click.
+    $payNowRestoreTimer = null
+    // True when checkout URL creation failed before Pay Now was clicked.
+    $checkoutPrepareFailed = false
     // Initializes CheckOutWebflow instance and sets up checkout flow
     constructor(apiBaseUrl, memberData) {
         super()
@@ -815,6 +823,8 @@ class CheckOutWebflow extends BriefsUpsellModal {
         if (this.briefsUpsellEnabled) {
             this.initializeBriefsUpsellModal()
         }
+        // Browser Back from Stripe can restore this page with Pay Now still disabled.
+        this.bindCheckoutUiRestore()
         this.renderPortalData()
     }
     // Toggles visibility of season info wrapper based on admin status
@@ -1212,6 +1222,302 @@ class CheckOutWebflow extends BriefsUpsellModal {
             throw error
         }
     }
+    /**
+     * Read selected supplementary program IDs from the hidden checkout field.
+     * @returns {Array}
+     */
+    getSelectedSupplementaryProgramIds() {
+        var suppProIdE = document.getElementById("suppProIds")
+        if (!suppProIdE || !suppProIdE.value) {
+            return []
+        }
+        try {
+            var parsed = JSON.parse(suppProIdE.value)
+            return Array.isArray(parsed) ? parsed : []
+        } catch (error) {
+            console.error("Unable to parse supplementary program IDs:", error)
+            return []
+        }
+    }
+    /**
+     * Remember the add-on selection that the current Stripe URLs were built from.
+     * Later Pay Now clicks reuse those URLs only while this snapshot still matches.
+     */
+    rememberCheckoutCartSnapshot() {
+        this.$checkoutCartSnapshot = {
+            supplementaryProgramIds: this.getSelectedSupplementaryProgramIds()
+                .map(String)
+                .sort()
+                .join(","),
+            briefEventIds: this.getSelectedBriefEventIds()
+                .map(String)
+                .sort()
+                .join(","),
+        }
+    }
+    /**
+     * True when briefs or supplementary add-ons changed after checkout URLs were created.
+     * A changed cart must regenerate Stripe sessions so the charged amount stays correct.
+     * @returns {boolean}
+     */
+    checkoutCartChangedSinceUrlsCreated() {
+        if (!this.$checkoutCartSnapshot) {
+            return true
+        }
+        var currentSupp = this.getSelectedSupplementaryProgramIds()
+            .map(String)
+            .sort()
+            .join(",")
+        var currentBriefs = this.getSelectedBriefEventIds()
+            .map(String)
+            .sort()
+            .join(",")
+        return (
+            currentSupp !== this.$checkoutCartSnapshot.supplementaryProgramIds ||
+            currentBriefs !== this.$checkoutCartSnapshot.briefEventIds
+        )
+    }
+    /**
+     * Merge a checkout API payload without dropping checkoutId or unused payment URLs.
+     * Regenerating one payment type returns only that type's URL and no checkoutId.
+     * @param {object} responseText
+     * @param {object} [options]
+     * @param {boolean} [options.keepOtherUrls=true]
+     * @returns {object}
+     */
+    mergeCheckoutApiResponse(responseText, options) {
+        var keepOtherUrls = !options || options.keepOtherUrls !== false
+        var previous =
+            this.$checkoutData && typeof this.$checkoutData === "object"
+                ? this.$checkoutData
+                : {}
+        var incoming = responseText && typeof responseText === "object"
+            ? responseText
+            : {}
+        var merged = Object.assign({}, previous, incoming)
+        // Regenerating a session must not erase the id needed by the next click.
+        merged.checkoutId = incoming.checkoutId || previous.checkoutId || ""
+        if (keepOtherUrls) {
+            merged.achUrl = incoming.achUrl || previous.achUrl || ""
+            merged.cardUrl = incoming.cardUrl || previous.cardUrl || ""
+            merged.payLaterUrl = incoming.payLaterUrl || previous.payLaterUrl || ""
+        } else {
+            // Cart extras changed, so unused URLs from the old amount are stale.
+            merged.achUrl = incoming.achUrl || ""
+            merged.cardUrl = incoming.cardUrl || ""
+            merged.payLaterUrl = incoming.payLaterUrl || ""
+        }
+        merged.success = true
+        this.$checkoutData = merged
+        return merged
+    }
+    /**
+     * Restore ACH / card / pay-later buttons after a request finishes or fails.
+     */
+    restorePaymentMethodButtons() {
+        ;["ach_payment", "card_payment", "paylater_payment"].forEach(
+            function (id) {
+                var button = document.getElementById(id)
+                if (!button) {
+                    return
+                }
+                button.innerHTML = "Checkout"
+                button.disabled = false
+            },
+        )
+    }
+    /**
+     * Restore the three Pay Now buttons to the label for the active payment tab.
+     */
+    restorePayNowButtons() {
+        var label = "Pay Now"
+        var currentTab = document.querySelector(
+            ".checkout-tab-link.w--current",
+        )
+        if (currentTab) {
+            if (currentTab.classList.contains("bank-transfer-tab")) {
+                label = "Pay Now With Bank Transfer"
+            } else if (currentTab.classList.contains("credit-card-tab")) {
+                label = "Pay Now With Credit Card"
+            } else if (currentTab.classList.contains("pay-later")) {
+                label = "Pay Now With BNPL"
+            }
+        }
+        ;["pay-now-link", "pay-now-link-2", "pay-now-link-3"].forEach(
+            function (id) {
+                var button = document.getElementById(id)
+                if (!button) {
+                    return
+                }
+                button.innerHTML = label
+                button.style.pointerEvents = ""
+            },
+        )
+    }
+    /**
+     * Re-enable checkout controls and optionally tell the parent to retry.
+     * @param {string} [message]
+     */
+    restoreCheckoutUi(message) {
+        this.$paymentRedirectInFlight = false
+        if (this.$payNowRestoreTimer) {
+            clearTimeout(this.$payNowRestoreTimer)
+            this.$payNowRestoreTimer = null
+        }
+        this.restorePaymentMethodButtons()
+        this.restorePayNowButtons()
+        if (message) {
+            alert(message)
+        }
+    }
+    /**
+     * Reset Processing state when the parent returns from Stripe with the Back button.
+     */
+    bindCheckoutUiRestore() {
+        var $this = this
+        if (window.__nsdCampCheckoutUiRestoreBound) {
+            return
+        }
+        window.__nsdCampCheckoutUiRestoreBound = true
+        window.addEventListener("pageshow", function () {
+            // pageshow also fires on first load; restore is harmless then.
+            $this.restoreCheckoutUi()
+        })
+    }
+    /**
+     * Parse a checkout XHR body and reject with a usable error when the call failed.
+     * @param {XMLHttpRequest} xhr
+     * @returns {object}
+     */
+    parseCheckoutApiResponse(xhr) {
+        if (!xhr || xhr.responseText == null || xhr.responseText === "") {
+            throw new Error("Something went wrong. Please try again after some time.")
+        }
+        var parsed
+        try {
+            parsed = JSON.parse(xhr.responseText)
+        } catch (error) {
+            throw new Error("Something went wrong. Please try again after some time.")
+        }
+        if (xhr.status < 200 || xhr.status >= 300 || !parsed || !parsed.success) {
+            throw new Error("Something went wrong. Please try again after some time.")
+        }
+        return parsed
+    }
+    /**
+     * Start ACH, card, or pay-later checkout without leaving Pay Now stuck on Processing.
+     * Reuses existing Stripe URLs when the cart extras have not changed.
+     * @param {string} paymentType
+     * @param {string} urlKey
+     */
+    startPaymentCheckout(paymentType, urlKey) {
+        var $this = this
+        if (this.$paymentRedirectInFlight) {
+            return
+        }
+        this.$paymentRedirectInFlight = true
+        var ibackbutton = document.getElementById("backbuttonstate")
+        var startedAt = Date.now()
+        // A failed prepare should not leave Pay Now on Processing for 20 seconds.
+        if (this.$checkoutPrepareFailed) {
+            this.restoreCheckoutUi(
+                "Unable to start checkout. Please try again.",
+            )
+            return
+        }
+        // If Stripe never opens, give the parent the button back.
+        this.$payNowRestoreTimer = setTimeout(function () {
+            $this.restoreCheckoutUi()
+        }, 20000)
+        var waitTimer = setInterval(function () {
+            if (!$this.$initCheckout) {
+                if ($this.$checkoutPrepareFailed) {
+                    clearInterval(waitTimer)
+                    $this.restoreCheckoutUi(
+                        "Unable to start checkout. Please try again.",
+                    )
+                    return
+                }
+                if (Date.now() - startedAt > 20000) {
+                    clearInterval(waitTimer)
+                    $this.restoreCheckoutUi(
+                        "Checkout is taking too long. Please try again.",
+                    )
+                }
+                return
+            }
+            clearInterval(waitTimer)
+            $this.continuePaymentCheckout(paymentType, urlKey, ibackbutton)
+        }, 250)
+    }
+    /**
+     * Redirect to Stripe, regenerating sessions only when URLs are missing or the cart changed.
+     * @param {string} paymentType
+     * @param {string} urlKey
+     * @param {HTMLElement|null} ibackbutton
+     */
+    continuePaymentCheckout(paymentType, urlKey, ibackbutton) {
+        var $this = this
+        var checkoutData =
+            this.$checkoutData && typeof this.$checkoutData === "object"
+                ? this.$checkoutData
+                : {}
+        var existingUrl = checkoutData[urlKey]
+        var cartChanged = this.checkoutCartChangedSinceUrlsCreated()
+        /**
+         * Send the parent to Stripe, or restore the UI when the URL is missing.
+         * @param {string} url
+         */
+        var goToStripe = function (url) {
+            if (!url) {
+                $this.restoreCheckoutUi(
+                    "Unable to start checkout. Please try again.",
+                )
+                return
+            }
+            if (ibackbutton) {
+                ibackbutton.value = "1"
+            }
+            window.location.href = url
+        }
+        // Fast path: first click, unchanged cart, session URL already created.
+        if (existingUrl && checkoutData.checkoutId && !cartChanged) {
+            goToStripe(existingUrl)
+            return
+        }
+        var request
+        if (checkoutData.checkoutId) {
+            // Cart extras changed or this method has no URL yet, so refresh that session.
+            request = this.initializeStripePayment(
+                paymentType,
+                checkoutData.checkoutId,
+                "updateStripeCheckoutDb",
+            )
+        } else {
+            // A previous regenerate used to drop checkoutId; rebuild sessions instead of posting a 400.
+            request = this.initializeStripePayment().then(function () {
+                var urls = [
+                    $this.$checkoutData.achUrl,
+                    $this.$checkoutData.cardUrl,
+                    $this.$checkoutData.payLaterUrl,
+                ]
+                return $this.updateStudentDetails(urls).then(function () {
+                    $this.$initCheckout = true
+                    return $this.$checkoutData
+                })
+            })
+        }
+        request
+            .then(function () {
+                $this.rememberCheckoutCartSnapshot()
+                goToStripe($this.$checkoutData && $this.$checkoutData[urlKey])
+            })
+            .catch(function (err) {
+                console.error("camp checkout redirect failed:", err)
+                // initializeStripePayment already restored the buttons and alerted.
+                $this.restoreCheckoutUi()
+            })
+    }
     // Creates Stripe checkout URLs for ACH, card, and pay later payment methods
     initializeStripePayment(
         paymentType = "",
@@ -1298,26 +1604,38 @@ class CheckOutWebflow extends BriefsUpsellModal {
             var $this = this
             xhr.open("POST", `${PAYMENT_API_BASE}/` + $baseUrl, true)
             xhr.withCredentials = false
+            xhr.onerror = function () {
+                // Network failure used to leave the buttons on Processing forever.
+                $this.restoreCheckoutUi(
+                    "Something went wrong. Please try again after some time.",
+                )
+                reject(new Error("checkout network error"))
+            }
             NSDAuth.authorizeXhr(xhr)
                 .then(function () {
                     xhr.send(JSON.stringify(data))
                 })
                 .catch(function (err) {
                     console.error("checkout auth failed:", err)
+                    $this.restoreCheckoutUi(
+                        "Something went wrong. Please try again after some time.",
+                    )
                     reject(err)
                 })
             xhr.onload = function () {
-                if (xhr.responseText == null) {
-                    alert(
-                        "Something went wrong. Please try again after some time.",
-                    )
-                }
-                let responseText = JSON.parse(xhr.responseText)
-                if (responseText.success) {
-                    $this.$checkoutData = responseText
+                try {
+                    let responseText = $this.parseCheckoutApiResponse(xhr)
+                    // Keep checkoutId and unused URLs; regenerate responses omit them.
+                    var cartChanged = $this.checkoutCartChangedSinceUrlsCreated()
+                    var merged = $this.mergeCheckoutApiResponse(responseText, {
+                        keepOtherUrls:
+                            $baseUrl === "createCheckoutUrlsByProgram" ||
+                            !cartChanged,
+                    })
 
                     //Storing data in local storage
-                    data.checkoutData = responseText
+                    data.checkoutData = merged
+                    data.checkoutId = merged.checkoutId
 
                     var checkoutData = localStorage.getItem("checkOutData")
                     if (checkoutData != null) {
@@ -1329,16 +1647,18 @@ class CheckOutWebflow extends BriefsUpsellModal {
 
                     localStorage.setItem("checkOutData", JSON.stringify(data))
 
-                    ach_payment.innerHTML = "Checkout"
-                    ach_payment.disabled = false
-                    card_payment.innerHTML = "Checkout"
-                    card_payment.disabled = false
-                    paylater_payment.innerHTML = "Checkout"
-                    paylater_payment.disabled = false
+                    $this.restorePaymentMethodButtons()
+                    $this.rememberCheckoutCartSnapshot()
                     $this.$checkOutResponse = true
-                    resolve(responseText)
-                } else {
-                    reject(new Error("API call failed"))
+                    resolve(merged)
+                } catch (error) {
+                    console.error("checkout URL request failed:", error)
+                    $this.restoreCheckoutUi(
+                        error && error.message
+                            ? error.message
+                            : "Something went wrong. Please try again after some time.",
+                    )
+                    reject(error)
                 }
             }
         })
@@ -1398,6 +1718,8 @@ class CheckOutWebflow extends BriefsUpsellModal {
     updateStudentDetails(checkoutUrl) {
         var $this = this
         return new Promise((resolve, reject) => {
+            var data
+            try {
             var studentFirstName = document.getElementById("Student-First-Name")
             var studentLastName = document.getElementById("Student-Last-Name")
             var studentEmail = document.getElementById("Student-Email")
@@ -1424,7 +1746,7 @@ class CheckOutWebflow extends BriefsUpsellModal {
             cancelUrl.searchParams.append("returnType", "back")
             let studentEmailValue = studentEmail.value
             let lowercaseStudentEmailValue = studentEmailValue.toLowerCase()
-            var data = {
+            data = {
                 studentEmail: lowercaseStudentEmailValue,
                 firstName: studentFirstName.value,
                 lastName: studentLastName.value,
@@ -1445,8 +1767,13 @@ class CheckOutWebflow extends BriefsUpsellModal {
                 utm_source: localUtmSource != null ? localUtmSource : "null",
             }
             var checkoutData = localStorage.getItem("checkOutData")
+            var parsedCheckoutData = {}
+            // Missing saved checkout data used to throw and freeze Processing.
+            if (checkoutData) {
+                parsedCheckoutData = JSON.parse(checkoutData)
+            }
             var mergedData = {
-                ...JSON.parse(checkoutData),
+                ...parsedCheckoutData,
                 ...data,
             }
 
@@ -1456,23 +1783,42 @@ class CheckOutWebflow extends BriefsUpsellModal {
 
             xhr.open("POST", `${PAYMENT_API_BASE}/updateStripeCheckoutDb`, true)
             xhr.withCredentials = false
+            xhr.onerror = function () {
+                $this.restoreCheckoutUi(
+                    "Something went wrong. Please try again after some time.",
+                )
+                reject(new Error("student bind network error"))
+            }
             NSDAuth.authorizeXhr(xhr)
                 .then(function () {
                     xhr.send(JSON.stringify(data))
                 })
                 .catch(function (err) {
                     console.error("updateStripeCheckoutDb auth failed:", err)
+                    $this.restoreCheckoutUi(
+                        "Something went wrong. Please try again after some time.",
+                    )
                     reject(err)
                 })
             xhr.onload = function () {
-                ach_payment.innerHTML = "Checkout"
-                ach_payment.disabled = false
-                card_payment.innerHTML = "Checkout"
-                card_payment.disabled = false
-                paylater_payment.innerHTML = "Checkout"
-                paylater_payment.disabled = false
+                // Student bind used to treat every HTTP response as success.
+                if (xhr.status < 200 || xhr.status >= 300) {
+                    $this.restoreCheckoutUi(
+                        "Something went wrong. Please try again after some time.",
+                    )
+                    reject(new Error("student bind failed"))
+                    return
+                }
+                $this.restorePaymentMethodButtons()
                 $this.addSessionId()
                 resolve(true)
+            }
+            } catch (error) {
+                console.error("Unable to bind student checkout details:", error)
+                $this.restoreCheckoutUi(
+                    "Something went wrong. Please try again after some time.",
+                )
+                reject(error)
             }
         })
     }
@@ -1506,6 +1852,7 @@ class CheckOutWebflow extends BriefsUpsellModal {
         })
         next_page_2.addEventListener("click", function () {
             if (form.valid()) {
+                $this.$checkoutPrepareFailed = false
                 initialCheckout = $this.initializeStripePayment()
                 if (!$this.$isAboundedProgram) {
                     $this.storeBasicData()
@@ -1518,18 +1865,29 @@ class CheckOutWebflow extends BriefsUpsellModal {
                     checkoutFormError.style.display = "none"
                     $this.activateDiv("checkout_payment")
                     if (initialCheckout) {
-                        initialCheckout.then(() => {
-                            var checkoutData = [
-                                $this.$checkoutData.achUrl,
-                                $this.$checkoutData.cardUrl,
-                                $this.$checkoutData.payLaterUrl,
-                            ]
-                            $this
-                                .updateStudentDetails(checkoutData)
-                                .then(() => {
-                                    $this.$initCheckout = true
-                                })
-                        })
+                        initialCheckout
+                            .then(() => {
+                                var checkoutData = [
+                                    $this.$checkoutData.achUrl,
+                                    $this.$checkoutData.cardUrl,
+                                    $this.$checkoutData.payLaterUrl,
+                                ]
+                                return $this.updateStudentDetails(checkoutData)
+                            })
+                            .then(() => {
+                                $this.$initCheckout = true
+                                $this.$checkoutPrepareFailed = false
+                                $this.rememberCheckoutCartSnapshot()
+                            })
+                            .catch((error) => {
+                                console.error(
+                                    "Unable to prepare camp checkout:",
+                                    error,
+                                )
+                                $this.$checkoutPrepareFailed = true
+                                // initializeStripePayment / updateStudentDetails already alert.
+                                $this.restoreCheckoutUi()
+                            })
                     }
                     $this.hideAndShowWhyFamilies("why-families-div", "none")
                     $this.hideAndShowByClass("rated-debate-banner", "none")
@@ -1594,6 +1952,9 @@ class CheckOutWebflow extends BriefsUpsellModal {
     }
     // Reinitializes payment tab by resetting UI state and hiding payment links
     reinitializePaymentTab() {
+        // Leaving the payment tab must not keep Pay Now frozen on Processing.
+        this.$initCheckout = null
+        this.restoreCheckoutUi()
         document.getElementsByClassName("bank-transfer-tab")[0].click()
         document.getElementById("pay-now-link").closest("div").style.display =
             "none"
@@ -1634,74 +1995,15 @@ class CheckOutWebflow extends BriefsUpsellModal {
         var ach_payment = document.getElementById("ach_payment")
         var card_payment = document.getElementById("card_payment")
         var paylater_payment = document.getElementById("paylater_payment")
-        // Browser back button event hidden fields
-        var ibackbutton = document.getElementById("backbuttonstate")
         var $this = this
-        // let payNowLink = document.getElementById('pay-now-link');
-        // let payNowLinkMob = document.getElementById('pay-now-link-2');
         ach_payment.addEventListener("click", function () {
-            let suppProIdE = document.getElementById("suppProIds")
-            let suppProIds = JSON.parse(suppProIdE.value)
-            var myInterval1 = setInterval(() => {
-                if ($this.$initCheckout) {
-                    clearInterval(myInterval1)
-                    let initialCheckout = $this.initializeStripePayment(
-                        "us_bank_account",
-                        $this.$checkoutData.checkoutId,
-                        "updateStripeCheckoutDb",
-                    )
-                    if (initialCheckout) {
-                        initialCheckout.then(() => {
-                            ibackbutton.value = "1"
-                            //payNowLink.innerHTML = "Pay Now"
-                            window.location.href = $this.$checkoutData.achUrl
-                        })
-                    }
-                }
-            }, 1000)
+            $this.startPaymentCheckout("us_bank_account", "achUrl")
         })
         card_payment.addEventListener("click", function () {
-            let suppProIdE = document.getElementById("suppProIds")
-            let suppProIds = JSON.parse(suppProIdE.value)
-            var myInterval3 = setInterval(() => {
-                if ($this.$initCheckout) {
-                    clearInterval(myInterval3)
-                    let initialCheckout = $this.initializeStripePayment(
-                        "card",
-                        $this.$checkoutData.checkoutId,
-                        "updateStripeCheckoutDb",
-                    )
-                    if (initialCheckout) {
-                        initialCheckout.then(() => {
-                            ibackbutton.value = "1"
-                            //payNowLink.innerHTML = "Pay Now"
-                            window.location.href = $this.$checkoutData.cardUrl
-                        })
-                    }
-                }
-            }, 1000)
+            $this.startPaymentCheckout("card", "cardUrl")
         })
         paylater_payment.addEventListener("click", function () {
-            let suppProIdE = document.getElementById("suppProIds")
-            let suppProIds = JSON.parse(suppProIdE.value)
-            var myInterval5 = setInterval(() => {
-                if ($this.$initCheckout) {
-                    clearInterval(myInterval5)
-                    let initialCheckout = $this.initializeStripePayment(
-                        "affirm",
-                        $this.$checkoutData.checkoutId,
-                        "updateStripeCheckoutDb",
-                    )
-                    if (initialCheckout) {
-                        initialCheckout.then(() => {
-                            ibackbutton.value = "1"
-                            //payNowLink.innerHTML = "Pay Now"
-                            window.location.href =
-                                $this.$checkoutData.payLaterUrl
-                        })
-                    }
-                }
-            }, 1000)
+            $this.startPaymentCheckout("affirm", "payLaterUrl")
         })
     }
     // Updates student form fields with data from localStorage for supplementary program purchase
@@ -2024,10 +2326,15 @@ class CheckOutWebflow extends BriefsUpsellModal {
             e.preventDefault()
             payNowLink.style.pointerEvents = "none"
             payNowLink.innerHTML = "Processing.."
-            //console.log("click payNow Button")
             let activePaymentLink = document.querySelector(
                 ".checkout_payment .w--tab-active a",
             )
+            if (!activePaymentLink) {
+                $this.restoreCheckoutUi(
+                    "Unable to start checkout. Please try again.",
+                )
+                return
+            }
             activePaymentLink.click()
         })
         // Mobile PayNow link
@@ -2036,10 +2343,15 @@ class CheckOutWebflow extends BriefsUpsellModal {
             e.preventDefault()
             payNowLinkMo.style.pointerEvents = "none"
             payNowLinkMo.innerHTML = "Processing.."
-            //console.log("click payNow Button")
             let activePaymentLink = document.querySelector(
                 ".checkout_payment .w--tab-active a",
             )
+            if (!activePaymentLink) {
+                $this.restoreCheckoutUi(
+                    "Unable to start checkout. Please try again.",
+                )
+                return
+            }
             activePaymentLink.click()
         })
 
@@ -2049,10 +2361,15 @@ class CheckOutWebflow extends BriefsUpsellModal {
             e.preventDefault()
             payNowLink3.style.pointerEvents = "none"
             payNowLink3.innerHTML = "Processing.."
-            //console.log("click payNow Button")
             let activePaymentLink = document.querySelector(
                 ".checkout_payment .w--tab-active a",
             )
+            if (!activePaymentLink) {
+                $this.restoreCheckoutUi(
+                    "Unable to start checkout. Please try again.",
+                )
+                return
+            }
             activePaymentLink.click()
         })
 

@@ -17,6 +17,35 @@ class DisplaySuppProgram {
         this.displaySupplementaryProgram()
         this.updateOldStudentList()
         this.handlePaymentEvents()
+        this.bindCheckoutUiRestore()
+    }
+    /**
+     * Restore the supplementary pay button after a failed checkout or browser Back.
+     * @param {string} [message]
+     */
+    restoreSupplementaryPayButton(message) {
+        const payBtn = document.getElementById("pay-supp-program")
+        if (payBtn) {
+            payBtn.value = payBtn.dataset.defaultValue || "Pay"
+            payBtn.style.pointerEvents = ""
+        }
+        if (message) {
+            alert(message)
+        }
+    }
+    /**
+     * Reset Processing state when the parent returns from Stripe with the Back button.
+     */
+    bindCheckoutUiRestore() {
+        var $this = this
+        if (window.__nsdPortalSuppCheckoutUiRestoreBound) {
+            return
+        }
+        window.__nsdPortalSuppCheckoutUiRestoreBound = true
+        window.addEventListener("pageshow", function () {
+            // pageshow also fires on first load; restore is harmless then.
+            $this.restoreSupplementaryPayButton()
+        })
     }
     /**
      *
@@ -688,27 +717,41 @@ class DisplaySuppProgram {
             })
             .then((data) => {
                 console.log("Success:", data) // Handle the JSON data
-                if (data.success) {
+                if (data && data.success && data.cardUrl) {
                     console.log(data.cardUrl)
                     window.location.href = data.cardUrl
+                    return
                 }
+                // Success without a Stripe URL used to leave the pay button on Processing.
+                this.restoreSupplementaryPayButton(
+                    "Something went wrong. Please try again later.",
+                )
             })
             .catch((error) => {
                 console.error(
                     "There was a problem with the fetch operation:",
                     error,
-                ) // Handle errors
+                )
+                this.restoreSupplementaryPayButton(
+                    "Something went wrong. Please try again later.",
+                )
             })
     }
     // Sets up event handler for pay button to process supplementary program payment
     handlePaymentEvents() {
         var $this = this
         const payBtn = document.getElementById("pay-supp-program")
+        if (!payBtn) {
+            return
+        }
+        if (!payBtn.dataset.defaultValue) {
+            payBtn.dataset.defaultValue = payBtn.value || "Pay"
+        }
         payBtn.addEventListener("click", function (event) {
             event.preventDefault()
 
             const studentEl = document.getElementById("portal-students")
-            if (studentEl.value) {
+            if (studentEl && studentEl.value) {
                 payBtn.value = "Processing..."
                 payBtn.style.pointerEvents = "none"
                 let programName = $this.$selectedProgram.label
@@ -721,6 +764,11 @@ class DisplaySuppProgram {
                         programId,
                         programName,
                         amount,
+                    )
+                } else {
+                    // Missing program details used to leave the button on Processing.
+                    $this.restoreSupplementaryPayButton(
+                        "Unable to start checkout. Please try again.",
                     )
                 }
             } else {
