@@ -798,6 +798,8 @@ class CheckOutWebflow extends BriefsUpsellModal {
     $payNowRestoreTimer = null
     // True when checkout URL creation failed before Pay Now was clicked.
     $checkoutPrepareFailed = false
+    // Last payment tab the parent clicked; Webflow may omit w--current on this page.
+    $selectedPaymentTab = null
     // Initializes CheckOutWebflow instance and sets up checkout flow
     constructor(apiBaseUrl, memberData) {
         super()
@@ -1446,13 +1448,48 @@ class CheckOutWebflow extends BriefsUpsellModal {
         )
     }
     /**
+     * Return the payment-method tab the parent currently has selected.
+     * Online-class Webflow tabs can set aria-selected without adding w--current.
+     * @returns {HTMLElement|null}
+     */
+    getSelectedPaymentTab() {
+        // Prefer the tab recorded on click; this page may never add w--current.
+        if (
+            this.$selectedPaymentTab &&
+            document.contains(this.$selectedPaymentTab)
+        ) {
+            return this.$selectedPaymentTab
+        }
+        return (
+            document.querySelector(".checkout-tab-link.w--current") ||
+            document.querySelector(
+                '.checkout-tab-link[aria-selected="true"]',
+            ) ||
+            null
+        )
+    }
+    /**
+     * Remember the selected payment tab so Pay Now can tell card from ACH.
+     * @param {HTMLElement} tabEl
+     */
+    markSelectedPaymentTab(tabEl) {
+        if (!tabEl) {
+            return
+        }
+        this.$selectedPaymentTab = tabEl
+        // Keep later lookups working even if Webflow does not update w--current.
+        document.querySelectorAll(".checkout-tab-link").forEach(function (tab) {
+            var isSelected = tab === tabEl
+            tab.classList.toggle("w--current", isSelected)
+            tab.setAttribute("aria-selected", isSelected ? "true" : "false")
+        })
+    }
+    /**
      * Restore the Pay Now buttons to the label for the active payment tab.
      */
     restorePayNowButtons() {
         var label = "Checkout"
-        var currentTab = document.querySelector(
-            ".checkout-tab-link.w--current",
-        )
+        var currentTab = this.getSelectedPaymentTab()
         if (currentTab) {
             if (currentTab.classList.contains("bank-transfer-tab")) {
                 label = "Pay Now With Bank Transfer"
@@ -2049,7 +2086,7 @@ class CheckOutWebflow extends BriefsUpsellModal {
             this.isOnlineClassPage()
         ) {
             var activeTab =
-                document.querySelector(".checkout-tab-link.w--current") ||
+                this.getSelectedPaymentTab() ||
                 document.querySelector(".checkout-tab-link")
             if (activeTab) {
                 this.updateOnlineClassPriceForTab(activeTab)
@@ -2174,6 +2211,8 @@ class CheckOutWebflow extends BriefsUpsellModal {
     reinitializePaymentTab() {
         // Leaving the payment tab must not keep Pay Now frozen on Processing.
         this.$initCheckout = null
+        // Drop the previous card/ACH choice so the next Pay step starts clean.
+        this.$selectedPaymentTab = null
         this.restoreCheckoutUi()
         var bankTransferTab =
             document.getElementsByClassName("bank-transfer-tab")[0]
@@ -2817,9 +2856,8 @@ class CheckOutWebflow extends BriefsUpsellModal {
             payNowEl.style.pointerEvents = "none"
             payNowEl.innerHTML = "Processing..."
             if ($this.isOnlineClassPage() && $this.$selectedClassOfferingId) {
-                var activeTab = document.querySelector(
-                    ".checkout-tab-link.w--current",
-                )
+                // Use the recorded/aria-selected tab; w--current is often missing here.
+                var activeTab = $this.getSelectedPaymentTab()
                 var isCard = !!(
                     activeTab && activeTab.classList.contains("credit-card-tab")
                 )
@@ -2874,6 +2912,8 @@ class CheckOutWebflow extends BriefsUpsellModal {
             var tab = allTabs[i]
             if (!tab) continue
             tab.addEventListener("click", function () {
+                // Record the clicked method before Pay Now reads the selected tab.
+                $this.markSelectedPaymentTab(this)
                 $this.updateOnlineClassPriceForTab(this)
                 if (payNowLink && payNowLink.closest("div"))
                     payNowLink.closest("div").style.display = "block"
@@ -2929,7 +2969,7 @@ class CheckOutWebflow extends BriefsUpsellModal {
         if ($this.isOnlineClassPage()) {
             var runPriceUpdate = function () {
                 var activeTab =
-                    document.querySelector(".checkout-tab-link.w--current") ||
+                    $this.getSelectedPaymentTab() ||
                     document.querySelector(".checkout-tab-link")
                 if (activeTab) {
                     $this.updateOnlineClassPriceForTab(activeTab)
