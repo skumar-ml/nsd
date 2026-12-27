@@ -2,8 +2,9 @@
 Purpose: Site-wide complete-profile popup for unfinished Google signups.
 
 Brief Logic: After login, reads Memberstack account-type through NSDAuth.
-If the member is signed in and account-type is empty, shows a non-closeable
-popup on whatever page they are on. Submit sends the NSD fields to
+If the member is signed in and account-type is empty, shows the Webflow
+`.google-signup-model` popup on whatever page they are on. A valid Submit
+closes the popup immediately, then sends the NSD fields to
 completeGoogleProfile. Email/password members already have account-type, so
 they never see this popup.
 
@@ -13,6 +14,7 @@ Webflow usage (after Memberstack 2.0 and nsd-auth.js):
 <script src="https://cdn.nsdebatecamp.com/staging/google-profile-modal.js" type="text/javascript"></script>
 ```
 
+The page must already contain the Webflow `google-signup-model` component.
 Load this file only after copy-page testing is ready. Do not attach it to
 the live site until Google is ready.
 
@@ -29,27 +31,17 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     /** Wait between Mongo-not-ready retries. */
     var SAVE_RETRY_MS = 700
 
-    /** Grade values accepted by completeGoogleProfile. */
-    var GRADE_OPTIONS = [
-        ["5th-younger", "5th grade or younger"],
-        ["6th", "6th grade"],
-        ["7th", "7th grade"],
-        ["8th", "8th grade"],
-        ["9th", "9th grade"],
-        ["10th", "10th grade"],
-        ["11th", "11th grade"],
-        ["12th", "12th grade"],
-        ["past-highschool", "Past highschool"],
-    ]
+    /** How long to wait for nsd-auth.js when this file loads first. */
+    var AUTH_READY_TIMEOUT_MS = 2500
 
-    /** Popup root created by this script. */
+    /** Webflow popup already placed in the site navbars. */
+    var MODAL_SELECTOR = ".google-signup-model"
+
+    /** Popup root found on the current page. */
     var modalRoot = null
 
     /** True while a save request is in flight. */
     var savePending = false
-
-    /** How long to wait for nsd-auth.js when this file loads first. */
-    var AUTH_READY_TIMEOUT_MS = 2500
 
     /**
      * Pause briefly while waiting for NSDAuth.
@@ -87,15 +79,35 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     }
 
     /**
-     * Read a form control value by name.
-     * @param {HTMLFormElement} form
-     * @param {string} name
+     * Read a trimmed value from the first matching control.
+     * @param {ParentNode} root
+     * @param {string} selector
      * @returns {string}
      */
-    function fieldValue(form, name) {
-        var input = form.querySelector('[name="' + name + '"]')
+    function controlValue(root, selector) {
+        var input = root && root.querySelector(selector)
         if (!input || input.value == null) return ""
         return String(input.value).trim()
+    }
+
+    /**
+     * Read the selected account type. Webflow's first option is "select".
+     * @param {HTMLFormElement} form
+     * @returns {string}
+     */
+    function accountTypeValue(form) {
+        var value = controlValue(form, ".role-container select").toLowerCase()
+        if (!value || value === "select") return ""
+        return value
+    }
+
+    /**
+     * Read the selected grade and match the backend value.
+     * @param {HTMLFormElement} form
+     * @returns {string}
+     */
+    function gradeValue(form) {
+        return controlValue(form, ".google-student-grade").toLowerCase()
     }
 
     /**
@@ -103,9 +115,9 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
      * @param {HTMLFormElement} form
      */
     function syncAccountFields(form) {
-        var accountType = fieldValue(form, "account-type").toLowerCase()
-        var gradeWrap = form.querySelector("[data-google-grade]")
-        var phoneWrap = form.querySelector("[data-google-phone]")
+        var accountType = accountTypeValue(form)
+        var gradeWrap = form.querySelector(".google-student-grade-wrap")
+        var phoneWrap = form.querySelector(".google-parent-phone-wrap")
         if (gradeWrap) gradeWrap.style.display = accountType === "student" ? "block" : "none"
         if (phoneWrap) phoneWrap.style.display = accountType === "parent" ? "block" : "none"
     }
@@ -116,10 +128,10 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
      * @returns {string}
      */
     function formError(form) {
-        var accountType = fieldValue(form, "account-type").toLowerCase()
-        var grade = fieldValue(form, "student-grade")
-        var phone = fieldValue(form, "parent-phone-number")
-        var acquisition = fieldValue(form, "acquisition")
+        var accountType = accountTypeValue(form)
+        var grade = gradeValue(form)
+        var phone = controlValue(form, ".google-parent-phone-wrap input")
+        var acquisition = controlValue(form, ".google-acquisition")
         if (!accountType) return "Select what best describes you."
         if (accountType === "student" && !grade) return "Select a student grade."
         if (accountType === "parent" && !phone) return "Enter a phone number."
@@ -128,80 +140,58 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     }
 
     /**
-     * Build the completeGoogleProfile payload from the popup form.
+     * Build the completeGoogleProfile payload from the Webflow popup form.
      * @param {HTMLFormElement} form
      * @param {string} memberId
      * @returns {Object}
      */
     function savePayload(form, memberId) {
-        var accountType = fieldValue(form, "account-type").toLowerCase()
+        var accountType = accountTypeValue(form)
         var payload = {
             memberId: memberId,
             accountType: accountType,
-            acquisition: fieldValue(form, "acquisition"),
+            acquisition: controlValue(form, ".google-acquisition"),
         }
         if (accountType === "student") {
-            payload.studentGrade = fieldValue(form, "student-grade")
+            payload.studentGrade = gradeValue(form)
         }
         if (accountType === "parent") {
-            payload.parentPhone = fieldValue(form, "parent-phone-number")
+            payload.parentPhone = controlValue(form, ".google-parent-phone-wrap input")
         }
         return payload
     }
 
     /**
-     * Create the blocking popup once and keep it hidden until needed.
+     * Find the Webflow popup and bind it once.
      * @returns {HTMLElement|null}
      */
     function ensureModal() {
         if (modalRoot) return modalRoot
-        if (!global.document || !global.document.body) return null
+        if (!global.document || typeof global.document.querySelector !== "function") {
+            return null
+        }
 
-        modalRoot = global.document.createElement("div")
-        modalRoot.className = "nsd-google-profile-modal"
-        modalRoot.setAttribute("aria-hidden", "true")
-        modalRoot.style.cssText =
-            "display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.5);align-items:center;justify-content:center;padding:16px;"
-
-        var gradeOptions = GRADE_OPTIONS.map(function (item) {
-            return '<option value="' + item[0] + '">' + item[1] + "</option>"
-        }).join("")
-
-        modalRoot.innerHTML =
-            '<div class="nsd-google-profile-box" role="dialog" aria-modal="true" aria-labelledby="nsd-google-profile-title" style="background:#fff;border-radius:12px;max-width:440px;width:100%;padding:24px;box-sizing:border-box;">' +
-            '<h2 id="nsd-google-profile-title" style="margin:0 0 16px;font-size:24px;">Complete your NSD account</h2>' +
-            '<form class="nsd-google-profile-form">' +
-            '<label style="display:block;margin-bottom:12px;">What best describes you?' +
-            '<select name="account-type" style="display:block;width:100%;margin-top:6px;height:40px;">' +
-            '<option value="">Select one...</option>' +
-            '<option value="student">Student</option>' +
-            '<option value="parent">Parent</option>' +
-            '<option value="coach">Coach</option>' +
-            '<option value="other">Other</option>' +
-            "</select></label>" +
-            '<label data-google-grade style="display:none;margin-bottom:12px;">Student grade' +
-            '<select name="student-grade" style="display:block;width:100%;margin-top:6px;height:40px;">' +
-            '<option value="">Select one...</option>' +
-            gradeOptions +
-            "</select></label>" +
-            '<label data-google-phone style="display:none;margin-bottom:12px;">Phone number' +
-            '<input name="parent-phone-number" type="tel" style="display:block;width:100%;margin-top:6px;height:40px;box-sizing:border-box;" />' +
-            "</label>" +
-            '<label style="display:block;margin-bottom:12px;">How did you find out about NSD?' +
-            '<input name="acquisition" type="text" style="display:block;width:100%;margin-top:6px;height:40px;box-sizing:border-box;" />' +
-            "</label>" +
-            '<p class="nsd-google-profile-error" role="alert" style="display:none;color:#b42318;margin:0 0 12px;"></p>' +
-            '<button type="submit" style="width:100%;height:44px;border:0;border-radius:40px;background:#a51c30;color:#fff;font-weight:700;cursor:pointer;">Continue</button>' +
-            "</form></div>"
-
-        global.document.body.appendChild(modalRoot)
+        modalRoot = global.document.querySelector(MODAL_SELECTOR)
+        if (!modalRoot) return null
 
         var form = modalRoot.querySelector("form")
+        if (!form) {
+            modalRoot = null
+            return null
+        }
+
+        // Keep Webflow success/fail messages from replacing the popup form.
+        var done = modalRoot.querySelector(".w-form-done")
+        var fail = modalRoot.querySelector(".w-form-fail")
+        if (done) done.style.display = "none"
+        if (fail) fail.style.display = "none"
+
         form.addEventListener("change", function () {
             syncAccountFields(form)
         })
         form.addEventListener("submit", function (event) {
             event.preventDefault()
+            event.stopPropagation()
             submitProfile(form)
         })
         // Overlay click and Escape must not dismiss an unfinished profile.
@@ -215,11 +205,12 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
                 event.stopPropagation()
             }
         })
+        syncAccountFields(form)
         return modalRoot
     }
 
     /**
-     * Show the popup and lock page scroll until the profile is saved.
+     * Show the Webflow popup and lock page scroll until the profile is saved.
      */
     function showModal() {
         var root = ensureModal()
@@ -240,12 +231,12 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     }
 
     /**
-     * Show or clear the popup error text.
+     * Show or clear the Webflow popup error text.
      * @param {string} message
      */
     function showError(message) {
         if (!modalRoot) return
-        var error = modalRoot.querySelector(".nsd-google-profile-error")
+        var error = modalRoot.querySelector(".google-signup-error")
         if (!error) return
         error.textContent = message || ""
         error.style.display = message ? "block" : "none"
@@ -292,7 +283,8 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     }
 
     /**
-     * Validate the popup, save the profile, then close it.
+     * Validate the popup, close it immediately, then save the profile.
+     * If the save fails, open the popup again and show the error.
      * @param {HTMLFormElement} form
      */
     async function submitProfile(form) {
@@ -311,13 +303,16 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
 
         savePending = true
         showError("")
-        var button = form.querySelector('button[type="submit"]')
+        var button = form.querySelector('input[type="submit"], button[type="submit"]')
         if (button) button.disabled = true
+        // Close as soon as Submit is valid so the member is not left waiting on the save.
+        hideModal()
         try {
             await saveProfile(savePayload(form, member.id), 0)
-            hideModal()
             global.location.reload()
         } catch (error) {
+            // Keep the unfinished profile blocked until the save actually succeeds.
+            showModal()
             showError(error && error.message ? error.message : "Unable to save profile.")
         } finally {
             savePending = false

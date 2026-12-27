@@ -1,13 +1,18 @@
 /*
 Purpose: Staging copy of Google signup and login for the signup and login copy pages.
 
-Brief Logic: Binds the Webflow Google buttons and leaves the existing
-Memberstack email/password forms alone. A button with google-login-btn
-starts Google login for an existing member only. A button with only
-google-auth-signup-btn starts Google signup, or logs in when that Google
-account already exists. Name and email come from Google. NSD fields are
-collected later when account-type is still empty. On success the member is
-sent to /portal/dashboard.
+Brief Logic: Binds the Webflow Google buttons. The existing Memberstack
+email/password forms still submit through Memberstack. A button with
+google-login-btn starts Google login for an existing member only. A button
+with only google-auth-signup-btn starts Google signup, or logs in when that
+Google account already exists. If signup uses an email that already has an
+account, the page says to log in. If login uses email and password on a
+Google account, Google does not open and the page says to login with Google.
+If Google is used on an email that already has a password account, the page
+says to login with email and password.
+Name and email come from Google. NSD fields are collected later when
+account-type is still empty. On success the member is sent to
+/portal/dashboard.
 
 Webflow usage (after Memberstack 2.0 and nsd-auth.js):
 
@@ -38,11 +43,35 @@ nsd-auth.js is not required, and login.js can stay on the login page.
     /** Shown when Google login is used before an NSD account exists. */
     var SIGNUP_FIRST_MESSAGE = "Please sign up first."
 
+    /** Shown when password signup uses an email that already has an account. */
+    var SIGNUP_EXISTS_MESSAGE =
+        "This account already exists. Please try to login."
+
+    /** Shown when email/password login is used on a Google-created account. */
+    var GOOGLE_ACCOUNT_LOGIN_MESSAGE =
+        "This account is linked with Google. Please login using Google."
+
+    /** Shown when Google is used on an account that already has email and password. */
+    var PASSWORD_ACCOUNT_GOOGLE_MESSAGE =
+        "This account is linked with email and password. Please login using email and password."
+
+    /** How long to wait for Memberstack before wrapping the auth forms. */
+    var MEMBERSTACK_READY_TIMEOUT_MS = 2500
+
     /** True while a Google popup is open, so a second click cannot start another popup. */
     var googleBusy = false
 
     /** Button that started the current Google popup. */
     var activeButton = null
+
+    /**
+     * True after a password login fails because the account is Google-only.
+     * Memberstack then tries to open Google; this flag blocks that popup.
+     */
+    var blockGoogleAfterPasswordLogin = false
+
+    /** Original Memberstack methods, kept so Google button clicks still work. */
+    var originalLoginWithProvider = null
 
     /**
      * Return the Memberstack 2.0 client when the page has already loaded it.
@@ -160,20 +189,299 @@ nsd-auth.js is not required, and login.js can stay on the login page.
      * @returns {string}
      */
     function errorMessage(error, fallback) {
+        if (typeof error === "string" && error) return error
         if (error && error.message) return String(error.message)
         return fallback
     }
 
     /**
+     * Read a Memberstack error code when the SDK included one.
+     * @param {*} error
+     * @returns {string}
+     */
+    function errorCode(error) {
+        if (!error || typeof error !== "object" || !error.code) return ""
+        return String(error.code).toLowerCase()
+    }
+
+    /**
+     * True when password signup failed because this email already has an account.
+     * @param {*} error
+     * @returns {boolean}
+     */
+    function isExistingAccountError(error) {
+        var code = errorCode(error)
+        var message = errorMessage(error, "").toLowerCase()
+        if (code === "email-already-in-use" || code === "use-email-login") {
+            return true
+        }
+        return (
+            message.indexOf("already exists") !== -1 ||
+            message.indexOf("already in use") !== -1 ||
+            message.indexOf("already registered") !== -1 ||
+            message.indexOf("already have an account") !== -1 ||
+            message.indexOf("email is taken") !== -1
+        )
+    }
+
+    /**
+     * True when email/password login failed because the account uses Google.
+     * @param {*} error
+     * @returns {boolean}
+     */
+    function isGoogleAccountLoginError(error) {
+        var code = errorCode(error)
+        var message = errorMessage(error, "").toLowerCase()
+        if (
+            code === "use-social-login" ||
+            code === "no-password-set" ||
+            code === "use-google-login"
+        ) {
+            return true
+        }
+        return (
+            message.indexOf("login with google") !== -1 ||
+            message.indexOf("log in with google") !== -1 ||
+            message.indexOf("sign in with google") !== -1 ||
+            message.indexOf("linked with google") !== -1
+        )
+    }
+
+    /**
+     * Copy a Memberstack error and replace its message.
+     * The form toast reads error.message, so the new text is what the visitor sees.
+     * @param {*} error
+     * @param {string} message
+     * @returns {*}
+     */
+    function withMessage(error, message) {
+        if (error && typeof error === "object") {
+            error.message = message
+            return error
+        }
+        return { message: message }
+    }
+
+    /**
+     * Find the Memberstack login or signup form on the current page.
+     * @param {string} formType
+     * @returns {Element|null}
+     */
+    function authForm(formType) {
+        if (!global.document) return null
+        return global.document.querySelector('[data-ms-form="' + formType + '"]')
+    }
+
+    /**
+     * Find the Google button for the current login or signup form.
+     * @param {Element|null} form
+     * @returns {Element|null}
+     */
+    function googleButtonForForm(form) {
+        var formType
+        if (!global.document) return null
+        formType = form && form.getAttribute ? form.getAttribute("data-ms-form") : ""
+        // Login buttons also carry the signup class, so look up the login class first.
+        if (formType === "login") {
+            return (
+                global.document.querySelector(LOGIN_BUTTON_SELECTOR) ||
+                global.document.querySelector(SIGNUP_BUTTON_SELECTOR)
+            )
+        }
+        return global.document.querySelector(SIGNUP_BUTTON_SELECTOR)
+    }
+
+    /**
+     * Place collision messages after the Google button when that button is on the page.
+     * The signup Google button sits outside the form wrapper, so inserting after the
+     * form would leave the warning between Submit and Continue with Google.
+     * @param {Element} form
+     * @returns {{parent: Element, before: Element|null}}
+     */
+    function formMessagePlacement(form) {
+        var button = googleButtonForForm(form)
+        if (button && button.parentNode) {
+            return { parent: button.parentNode, before: button.nextSibling }
+        }
+        return { parent: form.parentNode, before: form.nextSibling }
+    }
+
+    /**
+     * Show or clear a collision message below the Google button.
+     * @param {Element|null} form
+     * @param {string} message
+     */
+    function showFormMessage(form, message) {
+        var error
+        var place
+        if (!form || !form.parentNode || !global.document) return
+        error = global.document.querySelector(".nsd-auth-form-error")
+        if (!message) {
+            if (error) error.style.display = "none"
+            return
+        }
+        place = formMessagePlacement(form)
+        if (!error) {
+            error = global.document.createElement("div")
+            error.className = "nsd-auth-form-error"
+            error.setAttribute("role", "alert")
+            error.style.color = "#b42318"
+            error.style.fontSize = "14px"
+            error.style.marginTop = "8px"
+            error.style.textAlign = "center"
+            place.parent.insertBefore(error, place.before)
+        } else if (error.parentNode !== place.parent) {
+            // Keep an existing message under the Google button if the page layout differs.
+            place.parent.insertBefore(error, place.before)
+        }
+        error.textContent = message
+        error.style.display = "block"
+    }
+
+    /**
+     * Show the Google-account login message once, below the Google button.
+     */
+    function showGoogleAccountLoginMessage() {
+        showFormMessage(authForm("login"), GOOGLE_ACCOUNT_LOGIN_MESSAGE)
+    }
+
+    /**
+     * Wrap one Memberstack method bag. The public client and the form helper
+     * both expose these methods, and the login form uses the form helper.
+     * @param {object|null} target
+     */
+    function wrapAuthTarget(target) {
+        if (!target || target.__nsdGoogleAuthWrapped) return
+
+        // Keep the original provider method so Continue with Google still opens Google.
+        if (typeof target.loginWithProvider === "function") {
+            var originalProvider = target.loginWithProvider.bind(target)
+            if (!originalLoginWithProvider) originalLoginWithProvider = originalProvider
+            target.loginWithProvider = function (options) {
+                // Memberstack opens Google after a Google-only password login.
+                // Block that popup and tell the visitor to use the Google button.
+                if (blockGoogleAfterPasswordLogin) {
+                    blockGoogleAfterPasswordLogin = false
+                    showGoogleAccountLoginMessage()
+                    return new Promise(function () {})
+                }
+                return originalProvider(options)
+            }
+        }
+
+        if (typeof target.loginMemberEmailPassword === "function") {
+            var originalPasswordLogin = target.loginMemberEmailPassword.bind(target)
+            target.loginMemberEmailPassword = function (payload) {
+                showFormMessage(authForm("login"), "")
+                return Promise.resolve(originalPasswordLogin(payload)).then(
+                    function (result) {
+                        blockGoogleAfterPasswordLogin = false
+                        return result
+                    },
+                    function (error) {
+                        if (isGoogleAccountLoginError(error)) {
+                            blockGoogleAfterPasswordLogin = true
+                            showGoogleAccountLoginMessage()
+                            return Promise.reject(
+                                withMessage(error, GOOGLE_ACCOUNT_LOGIN_MESSAGE),
+                            )
+                        }
+                        blockGoogleAfterPasswordLogin = false
+                        return Promise.reject(error)
+                    },
+                )
+            }
+        }
+
+        if (typeof target.signupMemberEmailPassword === "function") {
+            var originalPasswordSignup =
+                target.signupMemberEmailPassword.bind(target)
+            target.signupMemberEmailPassword = function (payload) {
+                showFormMessage(authForm("signup"), "")
+                return Promise.resolve(originalPasswordSignup(payload)).then(
+                    function (result) {
+                        return result
+                    },
+                    function (error) {
+                        if (isExistingAccountError(error)) {
+                            showFormMessage(
+                                authForm("signup"),
+                                SIGNUP_EXISTS_MESSAGE,
+                            )
+                            return Promise.reject(
+                                withMessage(error, SIGNUP_EXISTS_MESSAGE),
+                            )
+                        }
+                        return Promise.reject(error)
+                    },
+                )
+            }
+        }
+
+        target.__nsdGoogleAuthWrapped = true
+    }
+
+    /**
+     * Replace Memberstack auth methods once, without changing successful logins.
+     * Password signup still goes through Memberstack. Only the existing-account
+     * message changes. Password login still goes through Memberstack, except a
+     * Google-only account no longer opens the Google window.
+     * @returns {boolean}
+     */
+    function wrapMemberstackAuth() {
+        var client = memberstackClient()
+        if (!client) return false
+        wrapAuthTarget(client)
+        // Memberstack forms call client.methods, not only the public client.
+        if (client.methods) wrapAuthTarget(client.methods)
+        return true
+    }
+
+    /**
+     * Wrap Memberstack when the client is already on the page, or wait briefly.
+     */
+    function wrapMemberstackWhenReady() {
+        if (wrapMemberstackAuth()) return
+        var started = Date.now()
+        var timer = setInterval(function () {
+            if (wrapMemberstackAuth() || Date.now() - started > MEMBERSTACK_READY_TIMEOUT_MS) {
+                clearInterval(timer)
+            }
+        }, 50)
+    }
+
+    /**
+     * True when Google was used on an email that already has a password account.
+     * Memberstack does not link Google to that account, and the popup error
+     * often has no code, so the message text is checked as well.
+     * @param {*} error
+     * @returns {boolean}
+     */
+    function isPasswordAccountGoogleError(error) {
+        var code = errorCode(error)
+        var message = errorMessage(error, "").toLowerCase()
+        if (code === "use-email-login" || code === "please-login-with-email") {
+            return true
+        }
+        return (
+            message.indexOf("please login with your email") !== -1 ||
+            message.indexOf("please log in with your email") !== -1 ||
+            message.indexOf("please sign in with your email") !== -1 ||
+            message.indexOf("login with your email") !== -1 ||
+            message.indexOf("linked with email and password") !== -1
+        )
+    }
+
+    /**
      * True when Google login failed because this Google account has no NSD member.
-     * Password-account messages stay unchanged so the visitor can use email login.
+     * A password-account message is handled separately so it is not treated as a missing account.
      * @param {*} error
      * @returns {boolean}
      */
     function isMissingAccountError(error) {
         var message = errorMessage(error, "").toLowerCase()
         if (!message) return false
-        if (message.indexOf("please login with your email") !== -1) return false
+        if (isPasswordAccountGoogleError(error)) return false
         return (
             message.indexOf("not found") !== -1 ||
             message.indexOf("no member") !== -1 ||
@@ -186,14 +494,34 @@ nsd-auth.js is not required, and login.js can stay on the login page.
     }
 
     /**
-     * Turn a login failure into the copy-page message.
+     * Turn a Google login failure into the page message.
+     * A password account is told to use email and password.
      * A missing NSD account becomes "Please sign up first."
      * @param {*} error
      * @returns {string}
      */
     function loginErrorMessage(error) {
+        if (isPasswordAccountGoogleError(error)) {
+            return PASSWORD_ACCOUNT_GOOGLE_MESSAGE
+        }
         if (isMissingAccountError(error)) return SIGNUP_FIRST_MESSAGE
         return errorMessage(error, "Google login failed. Use email and password.")
+    }
+
+    /**
+     * Turn a Google signup failure into the page message.
+     * A password account is told to use email and password.
+     * @param {*} error
+     * @returns {string}
+     */
+    function signupGoogleErrorMessage(error) {
+        if (isPasswordAccountGoogleError(error)) {
+            return PASSWORD_ACCOUNT_GOOGLE_MESSAGE
+        }
+        return errorMessage(
+            error,
+            "Google signup failed. Use email and password.",
+        )
     }
 
     /**
@@ -211,6 +539,9 @@ nsd-auth.js is not required, and login.js can stay on the login page.
             )
             return
         }
+
+        // A Google button click must still open Google after a blocked password login.
+        blockGoogleAfterPasswordLogin = false
 
         // Call the provider in the click turn so the browser does not block the popup.
         googleBusy = true
@@ -268,12 +599,7 @@ nsd-auth.js is not required, and login.js can stay on the login page.
                 customFields: customFields,
             })
         } catch (error) {
-            finishGoogleAttempt(
-                errorMessage(
-                    error,
-                    "Google signup failed. Use email and password.",
-                ),
-            )
+            finishGoogleAttempt(signupGoogleErrorMessage(error))
             return
         }
 
@@ -283,12 +609,7 @@ nsd-auth.js is not required, and login.js can stay on the login page.
                 goToDashboard()
             })
             .catch(function (error) {
-                finishGoogleAttempt(
-                    errorMessage(
-                        error,
-                        "Google signup failed. Use email and password.",
-                    ),
-                )
+                finishGoogleAttempt(signupGoogleErrorMessage(error))
             })
     }
 
@@ -382,6 +703,7 @@ nsd-auth.js is not required, and login.js can stay on the login page.
             return
         }
         bindGoogleButtons()
+        wrapMemberstackWhenReady()
         global.addEventListener("memberstack:popup", onMemberstackPopup)
     }
 
