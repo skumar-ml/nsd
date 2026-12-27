@@ -17,6 +17,8 @@ This folder contains utilities scripts used by NSD, including checkout customiza
 - `checkout_with_abandoned_onlineclass.js` – Online-class checkout flow, including saved students, class-slot selection, and Stripe checkout URLs.
 - `coach-portal.js` – Coach resource loader that maps camp IDs to schedules and injects uploaded materials for the instructor portal.
 - `competition.js` – Builds accordion views of competition standings, sorting events and team point totals.
+- `staging/google-auth.js` – Staging Google signup and login for the copy pages. Load `https://cdn.nsdebatecamp.com/staging/google-auth.js` only on those copy pages. Signup starts Google immediately, lets Memberstack fill name and email, and leaves the email/password forms unchanged. Login uses `loginWithProvider` for existing members only.
+- `staging/google-profile-modal.js` – Staging complete-profile popup. Load `https://cdn.nsdebatecamp.com/staging/google-profile-modal.js` after `nsd-auth.js` on the pages used for Google testing. If the signed-in member has an empty Memberstack `account-type`, it shows a non-closeable popup and saves the NSD fields through `completeGoogleProfile`. Email/password members already have `account-type`, so they never see it. Do not attach it to the live site until Google is ready.
 - `google_review_modal.js` – Eligibility checker and modal that invites recent students to leave a Google review after completing a program.
 - `instructor-attendance_new.js` – Instructor-facing check-in dashboard with filters, pagination, and session management controls.
 - `leaderboard_v1.js` – Comprehensive competition leaderboard that fetches member data, builds tabs, and tracks progress bars.
