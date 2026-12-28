@@ -16,6 +16,8 @@ Webflow usage (after Memberstack 2.0 and nsd-auth.js):
 ```
 
 The page must already contain the Webflow `google-signup-model` component.
+Popup fields are read from `data-field="profile-account-type"`,
+`profile-student-grade`, `profile-parent-phone`, and `profile-acquistion`.
 Load this file only after copy-page testing is ready. Do not attach it to
 the live site until Google is ready.
 
@@ -40,6 +42,37 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
 
     /** Webflow popup already placed in the site navbars. */
     var MODAL_SELECTOR = ".google-signup-model"
+
+    /** Combo class Webflow uses with `.google-signup-model.show { display: flex }`. */
+    var MODAL_SHOW_CLASS = "show"
+
+    /** Account type select. Class selector stays as a fallback. */
+    var ACCOUNT_TYPE_SELECTORS = [
+        '[data-field="profile-account-type"]',
+        ".role-container select",
+    ]
+
+    /** Student grade select. Class selector stays as a fallback. */
+    var GRADE_SELECTORS = [
+        '[data-field="profile-student-grade"]',
+        ".google-student-grade",
+    ]
+
+    /** Parent phone input. Class selector stays as a fallback. */
+    var PHONE_SELECTORS = [
+        '[data-field="profile-parent-phone"]',
+        ".google-parent-phone-wrap input",
+    ]
+
+    /**
+     * Acquisition input. Live Webflow currently uses the misspelled
+     * `profile-acquistion` marker. The correct spelling and class stay as fallbacks.
+     */
+    var ACQUISITION_SELECTORS = [
+        '[data-field="profile-acquistion"]',
+        '[data-field="profile-acquisition"]',
+        ".google-acquisition",
+    ]
 
     /** Popup root found on the current page. */
     var modalRoot = null
@@ -83,13 +116,33 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     }
 
     /**
+     * Return the first matching control from a selector list.
+     * data-field selectors are tried before the older class selectors.
+     * @param {ParentNode} root
+     * @param {string|string[]} selectors
+     * @returns {Element|null}
+     */
+    function firstControl(root, selectors) {
+        var list = Array.isArray(selectors) ? selectors : [selectors]
+        var index
+        var input
+        if (!root || typeof root.querySelector !== "function") return null
+        // Prefer the Webflow data-field marker, then fall back to the older class.
+        for (index = 0; index < list.length; index++) {
+            input = root.querySelector(list[index])
+            if (input) return input
+        }
+        return null
+    }
+
+    /**
      * Read a trimmed value from the first matching control.
      * @param {ParentNode} root
-     * @param {string} selector
+     * @param {string|string[]} selectors
      * @returns {string}
      */
-    function controlValue(root, selector) {
-        var input = root && root.querySelector(selector)
+    function controlValue(root, selectors) {
+        var input = firstControl(root, selectors)
         if (!input || input.value == null) return ""
         return String(input.value).trim()
     }
@@ -101,7 +154,7 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
      * @returns {string}
      */
     function accountTypeValue(form) {
-        var value = controlValue(form, ".role-container select").toLowerCase()
+        var value = controlValue(form, ACCOUNT_TYPE_SELECTORS).toLowerCase()
         if (!value || value === "select") return ""
         return value
     }
@@ -113,7 +166,25 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
      * @returns {string}
      */
     function gradeValue(form) {
-        return controlValue(form, ".google-student-grade").toLowerCase()
+        return controlValue(form, GRADE_SELECTORS).toLowerCase()
+    }
+
+    /**
+     * Read the parent phone from the popup.
+     * @param {HTMLFormElement} form
+     * @returns {string}
+     */
+    function phoneValue(form) {
+        return controlValue(form, PHONE_SELECTORS)
+    }
+
+    /**
+     * Read how the member found NSD.
+     * @param {HTMLFormElement} form
+     * @returns {string}
+     */
+    function acquisitionValue(form) {
+        return controlValue(form, ACQUISITION_SELECTORS)
     }
 
     /**
@@ -136,8 +207,8 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     function formError(form) {
         var accountType = accountTypeValue(form)
         var grade = gradeValue(form)
-        var phone = controlValue(form, ".google-parent-phone-wrap input")
-        var acquisition = controlValue(form, ".google-acquisition")
+        var phone = phoneValue(form)
+        var acquisition = acquisitionValue(form)
         if (!accountType) return "Select what best describes you."
         if (accountType === "student" && !grade) return "Select a student grade."
         if (accountType === "parent" && !phone) return "Enter a phone number."
@@ -156,13 +227,13 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
         var payload = {
             memberId: memberId,
             accountType: accountType,
-            acquisition: controlValue(form, ".google-acquisition"),
+            acquisition: acquisitionValue(form),
         }
         if (accountType === "student") {
             payload.studentGrade = gradeValue(form)
         }
         if (accountType === "parent") {
-            payload.parentPhone = controlValue(form, ".google-parent-phone-wrap input")
+            payload.parentPhone = phoneValue(form)
         }
         return payload
     }
@@ -205,7 +276,14 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
             if (event.target === modalRoot) event.preventDefault()
         })
         global.document.addEventListener("keydown", function (event) {
-            if (!modalRoot || modalRoot.style.display === "none") return
+            if (!modalRoot) return
+            // The popup is closed when display is none and the show class is gone.
+            if (
+                modalRoot.style.display === "none" &&
+                !modalRoot.classList.contains(MODAL_SHOW_CLASS)
+            ) {
+                return
+            }
             if (event.key === "Escape") {
                 event.preventDefault()
                 event.stopPropagation()
@@ -236,6 +314,7 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     function showModal() {
         var root = ensureModal()
         if (!root) return false
+        root.classList.add(MODAL_SHOW_CLASS)
         root.style.display = "flex"
         root.setAttribute("aria-hidden", "false")
         global.document.body.style.overflow = "hidden"
@@ -243,13 +322,21 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     }
 
     /**
-     * Hide the popup after a successful save.
+     * Hide the popup after a successful save, or when this member should not see it.
+     * Finds the Webflow root even when the form was never bound.
      */
     function hideModal() {
-        if (!modalRoot) return
-        modalRoot.style.display = "none"
-        modalRoot.setAttribute("aria-hidden", "true")
-        global.document.body.style.overflow = ""
+        var root = modalRoot
+        if (!root && global.document && typeof global.document.querySelector === "function") {
+            root = global.document.querySelector(MODAL_SELECTOR)
+        }
+        if (!root) return
+        root.classList.remove(MODAL_SHOW_CLASS)
+        root.style.display = "none"
+        root.setAttribute("aria-hidden", "true")
+        if (global.document && global.document.body) {
+            global.document.body.style.overflow = ""
+        }
     }
 
     /**
@@ -376,8 +463,15 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
         var ready = await waitForAuth()
         if (!ready) return
         var member = await global.NSDAuth.getMember()
-        if (!member || !member.id) return
-        if (String(member.accountType || "").trim()) return
+        // Logged-out visitors and finished profiles must not keep a leftover popup open.
+        if (!member || !member.id) {
+            hideModal()
+            return
+        }
+        if (String(member.accountType || "").trim()) {
+            hideModal()
+            return
+        }
         var root = await waitForModal()
         if (!root) {
             console.error(

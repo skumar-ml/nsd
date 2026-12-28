@@ -36,3 +36,5 @@ Existing-account collisions stay on the page and show a login message. A Google 
 | GAF-27 | Redeploy staging Google scripts | Deploy `nsd` so `cdn.nsdebatecamp.com/staging/google-auth.js` and `google-profile-modal.js` pick up the popup and collision fixes | To-Do |
 | GAF-28 | One Google button on signup and login | Bind `data-auth="google-btn"` on both pages and use `signupWithProvider` so login can also create a new Google member | Completed |
 | GAF-29 | Deploy unified Google button script | Deploy `nsd` so copy pages load the shared `google-auth.js` button flow | To-Do |
+| GAF-30 | Read popup fields from data-field | Read account type, grade, phone, and acquisition from the Webflow `data-field` markers, and hide a leftover popup when the member should not see it | Completed |
+| GAF-31 | Deploy popup data-field script | Deploy `nsd` so pages load the updated `google-profile-modal.js` | To-Do |
