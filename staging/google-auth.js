@@ -56,7 +56,7 @@ nsd-auth.js is not required, and login.js can stay on the login page.
         "This account is linked with email and password. Please login using email and password."
 
     /** How long to wait for Memberstack before wrapping the auth forms. */
-    var MEMBERSTACK_READY_TIMEOUT_MS = 2500
+    var MEMBERSTACK_READY_TIMEOUT_MS = 8000
 
     /** True while a Google popup is open, so a second click cannot start another popup. */
     var googleBusy = false

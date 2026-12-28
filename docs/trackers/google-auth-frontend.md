@@ -29,3 +29,7 @@ Existing-account collisions stay on the page and show a login message. A Google 
 | GAF-21 | Place collision messages below Google | Show the signup and login collision warnings under Continue with Google | Completed |
 | GAF-22 | Password-account Google message | If Google is used on an email that already has a password account, show `This account is linked with email and password. Please login using email and password.` | Completed |
 | GAF-23 | Close popup on Submit click | Hide the complete-profile popup as soon as a valid Submit is clicked, then save. Reopen it only if the save fails | Completed |
+| GAF-24 | Keep popup open until Memberstack is saved | Treat `Profile is already complete` as success only when Memberstack `account-type` is filled. Retry while Mongo or Google names are not ready | Completed |
+| GAF-25 | Wait longer for auth, Memberstack, and the navbar popup | Give `nsd-auth.js`, Memberstack wrapping, and `.google-signup-model` more time to appear before skipping the Google UI | Completed |
+| GAF-26 | Accept live Webflow grade and account-type values | Lowercase `Student`/`Parent` and `Past-highschool` so the current popup options save | Completed |
+| GAF-27 | Redeploy staging Google scripts | Deploy `nsd` so `cdn.nsdebatecamp.com/staging/google-auth.js` and `google-profile-modal.js` pick up the popup and collision fixes | To-Do |

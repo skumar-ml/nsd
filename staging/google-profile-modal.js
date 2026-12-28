@@ -6,7 +6,8 @@ If the member is signed in and account-type is empty, shows the Webflow
 `.google-signup-model` popup on whatever page they are on. A valid Submit
 closes the popup immediately, then sends the NSD fields to
 completeGoogleProfile. Email/password members already have account-type, so
-they never see this popup.
+they never see this popup. A save is treated as finished only after
+Memberstack account-type is filled.
 
 Webflow usage (after Memberstack 2.0 and nsd-auth.js):
 
@@ -25,14 +26,17 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     if (global.__nsdGoogleProfileModalLoaded) return
     global.__nsdGoogleProfileModalLoaded = true
 
-    /** How many times to retry save while the Mongo member row is still missing. */
-    var SAVE_RETRY_LIMIT = 6
+    /** How many times to retry save while Mongo or Google names are not ready. */
+    var SAVE_RETRY_LIMIT = 10
 
-    /** Wait between Mongo-not-ready retries. */
-    var SAVE_RETRY_MS = 700
+    /** Wait between not-ready retries. */
+    var SAVE_RETRY_MS = 800
 
     /** How long to wait for nsd-auth.js when this file loads first. */
-    var AUTH_READY_TIMEOUT_MS = 2500
+    var AUTH_READY_TIMEOUT_MS = 8000
+
+    /** How long to wait for the Webflow popup in the navbar. */
+    var MODAL_READY_TIMEOUT_MS = 8000
 
     /** Webflow popup already placed in the site navbars. */
     var MODAL_SELECTOR = ".google-signup-model"
@@ -92,6 +96,7 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
 
     /**
      * Read the selected account type. Webflow's first option is "select".
+     * Live option values are Student/Parent/Coach/Other, so this lowercases.
      * @param {HTMLFormElement} form
      * @returns {string}
      */
@@ -103,6 +108,7 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
 
     /**
      * Read the selected grade and match the backend value.
+     * Live Webflow uses Past-highschool; the API stores past-highschool.
      * @param {HTMLFormElement} form
      * @returns {string}
      */
@@ -210,14 +216,30 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     }
 
     /**
+     * Wait until the navbar popup exists, then bind it.
+     * @returns {Promise<HTMLElement|null>}
+     */
+    async function waitForModal() {
+        var started = Date.now()
+        while (Date.now() - started < MODAL_READY_TIMEOUT_MS) {
+            var root = ensureModal()
+            if (root) return root
+            await delay(50)
+        }
+        return ensureModal()
+    }
+
+    /**
      * Show the Webflow popup and lock page scroll until the profile is saved.
+     * @returns {boolean} True when the popup is on the page and visible.
      */
     function showModal() {
         var root = ensureModal()
-        if (!root) return
+        if (!root) return false
         root.style.display = "flex"
         root.setAttribute("aria-hidden", "false")
         global.document.body.style.overflow = "hidden"
+        return true
     }
 
     /**
@@ -240,6 +262,30 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
         if (!error) return
         error.textContent = message || ""
         error.style.display = message ? "block" : "none"
+    }
+
+    /**
+     * True when the save can be retried because Mongo or Google names are late.
+     * @param {number} status
+     * @param {object} body
+     * @returns {boolean}
+     */
+    function isRetryableSave(status, body) {
+        if (status === 409) return true
+        var message = body && body.error ? String(body.error).toLowerCase() : ""
+        return message.indexOf("not ready") !== -1
+    }
+
+    /**
+     * Re-read Memberstack and confirm account-type is stored.
+     * @returns {Promise<boolean>}
+     */
+    async function memberstackProfileComplete() {
+        if (!global.NSDAuth || typeof global.NSDAuth.getMember !== "function") {
+            return false
+        }
+        var member = await global.NSDAuth.getMember()
+        return !!(member && String(member.accountType || "").trim())
     }
 
     /**
@@ -267,16 +313,17 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
             body = {}
         }
 
-        // createMember can finish after the first page load.
-        if (response.status === 409 && attempt < SAVE_RETRY_LIMIT) {
-            await new Promise(function (resolve) {
-                setTimeout(resolve, SAVE_RETRY_MS)
-            })
+        // createMember or Google names can finish after the first page load.
+        if (isRetryableSave(response.status, body) && attempt < SAVE_RETRY_LIMIT) {
+            await delay(SAVE_RETRY_MS)
             return saveProfile(payload, attempt + 1)
         }
         if (!response.ok) {
-            // A second save after account-type is already stored can close the popup.
-            if (body && body.error === "Profile is already complete") return body
+            // Only close as complete when Memberstack account-type is actually filled.
+            if (body && body.error === "Profile is already complete") {
+                if (await memberstackProfileComplete()) return body
+                throw new Error("Unable to save profile.")
+            }
             throw new Error((body && body.error) || "Unable to save profile.")
         }
         return body
@@ -309,6 +356,7 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
         hideModal()
         try {
             await saveProfile(savePayload(form, member.id), 0)
+            // Reload so NSDAuth reads the Memberstack account-type just saved.
             global.location.reload()
         } catch (error) {
             // Keep the unfinished profile blocked until the save actually succeeds.
@@ -330,6 +378,13 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
         var member = await global.NSDAuth.getMember()
         if (!member || !member.id) return
         if (String(member.accountType || "").trim()) return
+        var root = await waitForModal()
+        if (!root) {
+            console.error(
+                "Google profile popup skipped: .google-signup-model is missing",
+            )
+            return
+        }
         showModal()
     }
 
