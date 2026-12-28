@@ -2,6 +2,7 @@
 
 Google buttons stay on copy pages first. Successful email/password signup and login stay on the current Memberstack forms.
 The Google-first flow starts Google immediately. NSD fields are collected later when Memberstack `account-type` is empty.
+Signup and login share one `data-auth="google-btn"` button. That button creates a new Google member or logs in an existing Google member.
 Existing-account collisions stay on the page and show a login message. A Google account does not open Google after a password login. A password account that tries Google is told to use email and password.
 
 | Task ID | Task | Description | Status |
@@ -33,3 +34,5 @@ Existing-account collisions stay on the page and show a login message. A Google 
 | GAF-25 | Wait longer for auth, Memberstack, and the navbar popup | Give `nsd-auth.js`, Memberstack wrapping, and `.google-signup-model` more time to appear before skipping the Google UI | Completed |
 | GAF-26 | Accept live Webflow grade and account-type values | Lowercase `Student`/`Parent` and `Past-highschool` so the current popup options save | Completed |
 | GAF-27 | Redeploy staging Google scripts | Deploy `nsd` so `cdn.nsdebatecamp.com/staging/google-auth.js` and `google-profile-modal.js` pick up the popup and collision fixes | To-Do |
+| GAF-28 | One Google button on signup and login | Bind `data-auth="google-btn"` on both pages and use `signupWithProvider` so login can also create a new Google member | Completed |
+| GAF-29 | Deploy unified Google button script | Deploy `nsd` so copy pages load the shared `google-auth.js` button flow | To-Do |

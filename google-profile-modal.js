@@ -12,7 +12,7 @@ Memberstack account-type is filled.
 Webflow usage (after Memberstack 2.0 and nsd-auth.js):
 
 ```
-<script src="https://cdn.nsdebatecamp.com/staging/google-profile-modal.js" type="text/javascript"></script>
+<script src="https://cdn.nsdebatecamp.com/google-profile-modal.js" type="text/javascript"></script>
 ```
 
 The page must already contain the Webflow `google-signup-model` component.

@@ -1,15 +1,15 @@
 /*
-Purpose: Staging copy of Google signup and login for the signup and login copy pages.
+Purpose: Google signup and login for the signup and login pages.
 
-Brief Logic: Binds the Webflow Google buttons. The existing Memberstack
-email/password forms still submit through Memberstack. A button with
-google-login-btn starts Google login for an existing member only. A button
-with only google-auth-signup-btn starts Google signup, or logs in when that
-Google account already exists. If signup uses an email that already has an
-account, the page says to log in. If login uses email and password on a
-Google account, Google does not open and the page says to login with Google.
-If Google is used on an email that already has a password account, the page
-says to login with email and password.
+Brief Logic: Binds the Webflow Google button marked data-auth="google-btn".
+The same button is used on signup and login. It starts Google, creates a
+new member when needed, or logs in an existing Google member. The existing
+Memberstack email/password forms still submit through Memberstack. If
+password signup uses an email that already has an account, the page says
+to log in. If login uses email and password on a Google account, Google
+does not open and the page says to login with Google. If Google is used
+on an email that already has a password account, the page says to login
+with email and password.
 Name and email come from Google. NSD fields are collected later when
 account-type is still empty. On success the member is sent to
 /portal/dashboard.
@@ -17,11 +17,11 @@ account-type is still empty. On success the member is sent to
 Webflow usage (after Memberstack 2.0 and nsd-auth.js):
 
 ```
-<script src="https://cdn.nsdebatecamp.com/staging/google-auth.js" type="text/javascript"></script>
+<script src="https://cdn.nsdebatecamp.com/google-auth.js" type="text/javascript"></script>
 ```
 
-Load this file only on the signup copy page and login copy page. The live
-/sign-up and /log-in pages must not load it until Google is ready.
+Load this file on the signup and login pages. The Google button must have
+data-auth="google-btn".
 
 Are there any dependent JS files: Memberstack 2.0 ($memberstackDom).
 nsd-auth.js is not required, and login.js can stay on the login page.
@@ -34,14 +34,11 @@ nsd-auth.js is not required, and login.js can stay on the login page.
     /** Portal destination used after a successful Google signup or login. */
     var DASHBOARD_URL = "/portal/dashboard"
 
-    /** Signup button class. Login buttons also carry this class. */
-    var SIGNUP_BUTTON_SELECTOR = ".google-auth-signup-btn"
+    /** Shared Google button on both the signup and login pages. */
+    var GOOGLE_BUTTON_SELECTOR = '[data-auth="google-btn"]'
 
-    /** Login button class. Checked first because login also has the signup class. */
-    var LOGIN_BUTTON_SELECTOR = ".google-login-btn"
-
-    /** Shown when Google login is used before an NSD account exists. */
-    var SIGNUP_FIRST_MESSAGE = "Please sign up first."
+    /** Older class kept so a page that has not been republished still binds. */
+    var LEGACY_GOOGLE_BUTTON_SELECTOR = ".google-auth-signup-btn, .google-login-btn"
 
     /** Shown when password signup uses an email that already has an account. */
     var SIGNUP_EXISTS_MESSAGE =
@@ -273,22 +270,16 @@ nsd-auth.js is not required, and login.js can stay on the login page.
     }
 
     /**
-     * Find the Google button for the current login or signup form.
+     * Find the Google button on the current login or signup page.
      * @param {Element|null} form
      * @returns {Element|null}
      */
     function googleButtonForForm(form) {
-        var formType
         if (!global.document) return null
-        formType = form && form.getAttribute ? form.getAttribute("data-ms-form") : ""
-        // Login buttons also carry the signup class, so look up the login class first.
-        if (formType === "login") {
-            return (
-                global.document.querySelector(LOGIN_BUTTON_SELECTOR) ||
-                global.document.querySelector(SIGNUP_BUTTON_SELECTOR)
-            )
-        }
-        return global.document.querySelector(SIGNUP_BUTTON_SELECTOR)
+        return (
+            global.document.querySelector(GOOGLE_BUTTON_SELECTOR) ||
+            global.document.querySelector(LEGACY_GOOGLE_BUTTON_SELECTOR)
+        )
     }
 
     /**
@@ -473,107 +464,27 @@ nsd-auth.js is not required, and login.js can stay on the login page.
     }
 
     /**
-     * True when Google login failed because this Google account has no NSD member.
-     * A password-account message is handled separately so it is not treated as a missing account.
-     * @param {*} error
-     * @returns {boolean}
-     */
-    function isMissingAccountError(error) {
-        var message = errorMessage(error, "").toLowerCase()
-        if (!message) return false
-        if (isPasswordAccountGoogleError(error)) return false
-        return (
-            message.indexOf("not found") !== -1 ||
-            message.indexOf("no member") !== -1 ||
-            message.indexOf("does not exist") !== -1 ||
-            message.indexOf("doesn't exist") !== -1 ||
-            message.indexOf("no account") !== -1 ||
-            message.indexOf("please sign up") !== -1 ||
-            message.indexOf("please signup") !== -1
-        )
-    }
-
-    /**
-     * Turn a Google login failure into the page message.
-     * A password account is told to use email and password.
-     * A missing NSD account becomes "Please sign up first."
-     * @param {*} error
-     * @returns {string}
-     */
-    function loginErrorMessage(error) {
-        if (isPasswordAccountGoogleError(error)) {
-            return PASSWORD_ACCOUNT_GOOGLE_MESSAGE
-        }
-        if (isMissingAccountError(error)) return SIGNUP_FIRST_MESSAGE
-        return errorMessage(error, "Google login failed. Use email and password.")
-    }
-
-    /**
-     * Turn a Google signup failure into the page message.
+     * Turn a Google button failure into the page message.
      * A password account is told to use email and password.
      * @param {*} error
      * @returns {string}
      */
-    function signupGoogleErrorMessage(error) {
+    function googleErrorMessage(error) {
         if (isPasswordAccountGoogleError(error)) {
             return PASSWORD_ACCOUNT_GOOGLE_MESSAGE
         }
         return errorMessage(
             error,
-            "Google signup failed. Use email and password.",
+            "Google sign-in failed. Use email and password.",
         )
     }
 
     /**
-     * Start Google login for an existing member.
-     * New Google accounts are not created from the login button.
-     * @param {Element} button
-     */
-    function startGoogleLogin(button) {
-        var client = memberstackClient()
-        showButtonError(button, "")
-        if (!client || typeof client.loginWithProvider !== "function") {
-            showButtonError(
-                button,
-                "Google login is not available. Use email and password.",
-            )
-            return
-        }
-
-        // A Google button click must still open Google after a blocked password login.
-        blockGoogleAfterPasswordLogin = false
-
-        // Call the provider in the click turn so the browser does not block the popup.
-        googleBusy = true
-        activeButton = button
-        setButtonBusy(button, true)
-        var loginPromise
-        try {
-            loginPromise = client.loginWithProvider({
-                provider: "google",
-                allowSignup: false,
-            })
-        } catch (error) {
-            finishGoogleAttempt(loginErrorMessage(error))
-            return
-        }
-
-        Promise.resolve(loginPromise)
-            .then(function () {
-                googleBusy = false
-                goToDashboard()
-            })
-            .catch(function (error) {
-                finishGoogleAttempt(loginErrorMessage(error))
-            })
-    }
-
-    /**
-     * Start Google signup immediately. Existing Google members are logged in.
+     * Start Google for signup or login. Existing Google members are logged in.
      * NSD fields are not required on this click.
      * @param {Element} button
      */
-    function startGoogleSignup(button) {
+    function startGoogleAuthClick(button) {
         var client = memberstackClient()
         var customFields
         var signupPromise
@@ -582,10 +493,13 @@ nsd-auth.js is not required, and login.js can stay on the login page.
         if (!client || typeof client.signupWithProvider !== "function") {
             showButtonError(
                 button,
-                "Google signup is not available. Use email and password.",
+                "Google sign-in is not available. Use email and password.",
             )
             return
         }
+
+        // A Google button click must still open Google after a blocked password login.
+        blockGoogleAfterPasswordLogin = false
 
         customFields = googleSignupFields()
         googleBusy = true
@@ -599,7 +513,7 @@ nsd-auth.js is not required, and login.js can stay on the login page.
                 customFields: customFields,
             })
         } catch (error) {
-            finishGoogleAttempt(signupGoogleErrorMessage(error))
+            finishGoogleAttempt(googleErrorMessage(error))
             return
         }
 
@@ -609,16 +523,15 @@ nsd-auth.js is not required, and login.js can stay on the login page.
                 goToDashboard()
             })
             .catch(function (error) {
-                finishGoogleAttempt(signupGoogleErrorMessage(error))
+                finishGoogleAttempt(googleErrorMessage(error))
             })
     }
 
     /**
      * Handle a Google button click without submitting the email/password form.
      * @param {Event} event
-     * @param {boolean} isLogin
      */
-    function onGoogleButtonClick(event, isLogin) {
+    function onGoogleButtonClick(event) {
         var button = event.currentTarget
         if (event && typeof event.preventDefault === "function") {
             event.preventDefault()
@@ -627,54 +540,40 @@ nsd-auth.js is not required, and login.js can stay on the login page.
             event.stopPropagation()
         }
         if (googleBusy) return
-        if (isLogin) startGoogleLogin(button)
-        else startGoogleSignup(button)
+        startGoogleAuthClick(button)
     }
 
     /**
-     * Bind one button once. Login is decided by the google-login-btn class.
+     * Bind one Google button once. Signup and login use the same click path.
      * @param {Element} button
-     * @param {boolean} isLogin
      */
-    function bindButton(button, isLogin) {
+    function bindButton(button) {
         if (!button || button.getAttribute("data-nsd-google-bound") === "true") {
             return
         }
         button.setAttribute("data-nsd-google-bound", "true")
-        button.addEventListener("click", function (event) {
-            onGoogleButtonClick(event, isLogin)
-        })
+        button.addEventListener("click", onGoogleButtonClick)
     }
 
     /**
-     * Bind login buttons first, then signup buttons that are not login buttons.
+     * Bind every Google button on the page.
+     * data-auth="google-btn" is the current Webflow marker. Older classes
+     * still bind so a page that has not been republished keeps working.
      */
     function bindGoogleButtons() {
-        var loginButtons = global.document.querySelectorAll(LOGIN_BUTTON_SELECTOR)
-        var signupButtons = global.document.querySelectorAll(
-            SIGNUP_BUTTON_SELECTOR,
+        var buttons = global.document.querySelectorAll(
+            GOOGLE_BUTTON_SELECTOR + ", " + LEGACY_GOOGLE_BUTTON_SELECTOR,
         )
         var index
-
-        // Login buttons also have google-auth-signup-btn, so bind them as login.
-        for (index = 0; index < loginButtons.length; index++) {
-            bindButton(loginButtons[index], true)
-        }
-        for (index = 0; index < signupButtons.length; index++) {
-            if (
-                signupButtons[index].classList &&
-                signupButtons[index].classList.contains("google-login-btn")
-            ) {
-                continue
-            }
-            bindButton(signupButtons[index], false)
+        for (index = 0; index < buttons.length; index++) {
+            bindButton(buttons[index])
         }
     }
 
     /**
      * Re-enable the button when the Google popup is blocked or closed.
      * A blocked or closed popup does not reject the Memberstack promise.
-     * Login still uses the same closed/blocked handling as signup.
+     * Signup and login use the same closed/blocked handling.
      * @param {Event} event
      */
     function onMemberstackPopup(event) {
@@ -697,8 +596,8 @@ nsd-auth.js is not required, and login.js can stay on the login page.
     function startGoogleAuth() {
         if (!global.document) return
         if (
-            !global.document.querySelector(LOGIN_BUTTON_SELECTOR) &&
-            !global.document.querySelector(SIGNUP_BUTTON_SELECTOR)
+            !global.document.querySelector(GOOGLE_BUTTON_SELECTOR) &&
+            !global.document.querySelector(LEGACY_GOOGLE_BUTTON_SELECTOR)
         ) {
             return
         }
