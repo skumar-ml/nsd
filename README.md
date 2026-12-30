@@ -23,6 +23,7 @@ This folder contains utilities scripts used by NSD, including checkout customiza
 - `instructor-attendance_new.js` – Instructor-facing check-in dashboard with filters, pagination, and session management controls.
 - `leaderboard_v1.js` – Comprehensive competition leaderboard that fetches member data, builds tabs, and tracks progress bars.
 - `login.js` – Login-page boot. Reads the Memberstack 2.0 session through `NSDAuth.getMember()` and sends an already signed-in member to `/portal/dashboard`.
+- `signup-password-toggle.js` – Signup password eye toggle for `/sign-up-copy`. Load `https://cdn.nsdebatecamp.com/signup-password-toggle.js` only on that copy page while testing. The script finds `#signup-password`, starts with the password hidden, and swaps the open eye and slashed eye on click. Memberstack still reads the same `data-ms-member="password"` input. Live `/sign-up` and login are left unchanged.
 - `new_portal.js` – Primary NSD portal experience that aggregates forms, invoices, briefs, and supplementary data for the current season.
 - `new_registration_form.js` – Registration portal boot. Reads the Memberstack 2.0 session through `NSDAuth.getMember()`, sends logged-out visitors to `/log-in`, lists completed forms, and toggles paid/free resources.
 - `notification-count.js` – Fetches unread notifications and injects the badge count beside the bell icon.
