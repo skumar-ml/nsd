@@ -3,7 +3,7 @@
 Google buttons stay on copy pages first. Successful email/password signup and login stay on the current Memberstack forms.
 The Google-first flow starts Google immediately. NSD fields are collected later when Memberstack `account-type` is empty.
 Signup and login share one `data-auth="google-btn"` button. That button creates a new Google member or logs in an existing Google member.
-Existing-account collisions stay on the page and show a login message. A Google account does not open Google after a password login. A password account that tries Google is told to use email and password.
+Existing-account collisions stay on the page and show a login message. A Google account does not open Google after a password login. A password account that tries Google is told to log in with password, then connect Google from My Account.
 
 | Task ID | Task | Description | Status |
 |---------|------|-------------|--------|
@@ -38,3 +38,10 @@ Existing-account collisions stay on the page and show a login message. A Google 
 | GAF-29 | Deploy unified Google button script | Deploy `nsd` so copy pages load the shared `google-auth.js` button flow | To-Do |
 | GAF-30 | Read popup fields from data-field | Read account type, grade, phone, and acquisition from the Webflow `data-field` markers, and hide a leftover popup when the member should not see it | Completed |
 | GAF-31 | Deploy popup data-field script | Deploy `nsd` so pages load the updated `google-profile-modal.js` | To-Do |
+| GAF-32 | Password-account Google connect reminder | If Google is used on a password account, tell the visitor to log in with password, then connect Google, and remember that for My Account | Completed |
+| GAF-33 | Connect Google dashboard script | Add `google-connect.js` so a logged-in password member can call `connectProvider` and later use password or Google | Completed |
+| GAF-34 | Add Connect Google My Account markup | Put `data-auth="google-connect-prompt"`, `google-connect-btn`, `google-connect-status`, and `google-connect-error` in the navbar My Account dropdown | To-Do |
+| GAF-35 | Deploy Connect Google scripts | Deploy `nsd` so pages load the updated `google-auth.js`, `google-profile-modal.js`, and `google-connect.js` | To-Do |
+| GAF-36 | Keep Connect Google UI in Webflow | Stop `google-connect.js` from creating dashboard elements and only bind the Webflow markers | Completed |
+| GAF-37 | Select Connect Google UI by data-auth | Bind the Connect Google elements with `data-auth` so Webflow class changes do not break the script | Completed |
+| GAF-38 | Show Connect Google in My Account | Keep Connect Google on any logged-in page, and restore Webflow display so a My Account dropdown link stays `display:block` | Completed |
