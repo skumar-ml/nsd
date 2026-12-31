@@ -14,16 +14,16 @@ Webflow usage (after Memberstack 2.0 and nsd-auth.js):
 <script src="https://cdn.nsdebatecamp.com/google-connect.js" type="text/javascript"></script>
 ```
 
-Put these elements on the portal dashboard, next to Update Profile.
-Start every one of them hidden. The script finds them by data-auth and
-only shows or hides them. Classes stay available for Webflow styling.
+Put these elements in the navbar My Account dropdown, between Portal and
+Logout. That dropdown is site-wide, so a password member can connect Google
+even if they never clicked Google on the login page. Start every Connect
+Google element hidden. The script finds them by data-auth and only shows or
+hides them. Classes stay available for Webflow styling. Showing an element
+clears the inline hide so the dropdown link can keep display:block.
 
 ```
-<div class="google-connect-prompt" data-auth="google-connect-prompt" style="display:none;">
-  <p>You tried to log in with Google. Connect Google to this account so you can use either password or Google next time.</p>
-  <a href="#" class="main-button blue google-connect-btn w-button" data-auth="google-connect-btn">Connect Google</a>
-</div>
-<a href="#" class="main-button blue google-connect-btn w-button" data-auth="google-connect-btn">Connect Google</a>
+<a href="#" class="main-nav-text bold-500 margin-0 w-dropdown-link" data-auth="google-connect-btn" style="display:none;">Connect Google</a>
+<p class="google-connect-prompt" data-auth="google-connect-prompt" style="display:none;">You tried to log in with Google. Connect Google to use either password or Google next time.</p>
 <p class="google-connect-status" data-auth="google-connect-status" style="display:none;">Google connected</p>
 <p class="google-connect-error" data-auth="google-connect-error" style="display:none;"></p>
 ```
@@ -49,7 +49,7 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
     /** Prompt shown after the visitor tried Google on a password account. */
     var PROMPT_SELECTOR = '[data-auth="google-connect-prompt"]'
 
-    /** Connect Google control on the dashboard or profile. */
+    /** Connect Google control in the My Account dropdown. */
     var BUTTON_SELECTOR = '[data-auth="google-connect-btn"]'
 
     /** Status text shown after Google is already connected. */
@@ -138,7 +138,7 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
                 global.sessionStorage.removeItem(CONNECT_GOOGLE_FLAG)
             }
         } catch (error) {
-            // Ignore storage errors so the dashboard UI can still update.
+            // Ignore storage errors so the My Account UI can still update.
         }
     }
 
@@ -179,13 +179,14 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
 
     /**
      * Show or hide one Webflow element without removing it from the page.
+     * Showing clears the inline hide so Webflow CSS can keep a dropdown
+     * link as display:block and a status paragraph as its own display.
      * @param {Element|null} node
      * @param {boolean} visible
-     * @param {string} display
      */
-    function setVisible(node, visible, display) {
+    function setVisible(node, visible) {
         if (!node) return
-        node.style.display = visible ? display || "block" : "none"
+        node.style.display = visible ? "" : "none"
     }
 
     /**
@@ -240,7 +241,8 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
             return
         }
         error.textContent = message
-        error.style.display = "block"
+        // Clear the hide so the Webflow error text keeps its own display.
+        setVisible(error, true)
     }
 
     /**
@@ -255,13 +257,13 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
         var index
 
         for (index = 0; index < prompts.length; index++) {
-            setVisible(prompts[index], showPrompt, "block")
+            setVisible(prompts[index], showPrompt)
         }
         for (index = 0; index < buttons.length; index++) {
-            setVisible(buttons[index], !googleConnected, "inline-block")
+            setVisible(buttons[index], !googleConnected)
         }
         for (index = 0; index < statuses.length; index++) {
-            setVisible(statuses[index], googleConnected, "block")
+            setVisible(statuses[index], googleConnected)
         }
         if (googleConnected) {
             clearConnectFlag()

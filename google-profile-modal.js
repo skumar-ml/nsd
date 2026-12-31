@@ -30,7 +30,7 @@ This file also loads google-connect.js when that script is not already on the pa
     global.__nsdGoogleProfileModalLoaded = true
 
     /**
-     * Load google-connect.js once so the dashboard can offer Connect Google
+     * Load google-connect.js once so My Account can offer Connect Google
      * without a separate Webflow script tag.
      */
     function loadGoogleConnect() {

@@ -9,7 +9,7 @@ password signup uses an email that already has an account, the page says
 to log in. If login uses email and password on a Google account, Google
 does not open and the page says to login with Google. If Google is used
 on an email that already has a password account, the page says to login
-with email and password, then connect Google on the dashboard.
+with email and password, then connect Google from My Account.
 Name and email come from Google. NSD fields are collected later when
 account-type is still empty. On success the member is sent to
 /portal/dashboard.
@@ -468,7 +468,7 @@ nsd-auth.js is not required, and login.js can stay on the login page.
 
     /**
      * Remember that this visitor should connect Google after password login.
-     * google-connect.js reads this flag on the dashboard.
+     * google-connect.js reads this flag on any logged-in page.
      */
     function rememberConnectGoogle() {
         try {
