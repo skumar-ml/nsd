@@ -40,5 +40,7 @@ Existing-account collisions stay on the page and show a login message. A Google 
 | GAF-31 | Deploy popup data-field script | Deploy `nsd` so pages load the updated `google-profile-modal.js` | To-Do |
 | GAF-32 | Password-account Google connect reminder | If Google is used on a password account, tell the visitor to log in with password, then connect Google, and remember that on the dashboard | Completed |
 | GAF-33 | Connect Google dashboard script | Add `google-connect.js` so a logged-in password member can call `connectProvider` and later use password or Google | Completed |
-| GAF-34 | Add Connect Google dashboard markup | Put `.google-connect-prompt`, `.google-connect-btn`, and `.google-connect-status` on the portal dashboard next to Update Profile | To-Do |
+| GAF-34 | Add Connect Google dashboard markup | Put `data-auth="google-connect-prompt"`, `google-connect-btn`, `google-connect-status`, and `google-connect-error` on the portal dashboard next to Update Profile | To-Do |
 | GAF-35 | Deploy Connect Google scripts | Deploy `nsd` so pages load the updated `google-auth.js`, `google-profile-modal.js`, and `google-connect.js` | To-Do |
+| GAF-36 | Keep Connect Google UI in Webflow | Stop `google-connect.js` from creating dashboard elements and only bind the Webflow markers | Completed |
+| GAF-37 | Select Connect Google UI by data-auth | Bind the dashboard Connect Google elements with `data-auth` so Webflow class changes do not break the script | Completed |
