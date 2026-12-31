@@ -22,11 +22,36 @@ Load this file only after copy-page testing is ready. Do not attach it to
 the live site until Google is ready.
 
 Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
+This file also loads google-connect.js when that script is not already on the page.
 */
 ;(function (global) {
     // A second copy of this file must not start another popup check.
     if (global.__nsdGoogleProfileModalLoaded) return
     global.__nsdGoogleProfileModalLoaded = true
+
+    /**
+     * Load google-connect.js once so the dashboard can offer Connect Google
+     * without a separate Webflow script tag.
+     */
+    function loadGoogleConnect() {
+        var current
+        var src
+        var script
+        if (!global.document || global.__nsdGoogleConnectLoaded) return
+        if (global.document.querySelector('script[src*="google-connect.js"]')) {
+            return
+        }
+        current = global.document.querySelector('script[src*="google-profile-modal.js"]')
+        src = current && current.src
+            ? current.src.replace("google-profile-modal.js", "google-connect.js")
+            : "https://cdn.nsdebatecamp.com/google-connect.js"
+        script = global.document.createElement("script")
+        script.src = src
+        script.async = false
+        global.document.body
+            ? global.document.body.appendChild(script)
+            : global.document.documentElement.appendChild(script)
+    }
 
     /** How many times to retry save while Mongo or Google names are not ready. */
     var SAVE_RETRY_LIMIT = 10
@@ -506,5 +531,6 @@ Are there any dependent JS files: nsd-auth.js, Memberstack 2.0.
         }
     }
 
+    loadGoogleConnect()
     bootWhenReady()
 })(typeof window !== "undefined" ? window : this)

@@ -9,7 +9,7 @@ password signup uses an email that already has an account, the page says
 to log in. If login uses email and password on a Google account, Google
 does not open and the page says to login with Google. If Google is used
 on an email that already has a password account, the page says to login
-with email and password.
+with email and password, then connect Google on the dashboard.
 Name and email come from Google. NSD fields are collected later when
 account-type is still empty. On success the member is sent to
 /portal/dashboard.
@@ -50,7 +50,10 @@ nsd-auth.js is not required, and login.js can stay on the login page.
 
     /** Shown when Google is used on an account that already has email and password. */
     var PASSWORD_ACCOUNT_GOOGLE_MESSAGE =
-        "This account is linked with email and password. Please login using email and password."
+        "This email already has a password account. Log in with email and password, then connect Google."
+
+    /** sessionStorage key read by google-connect.js after the password login. */
+    var CONNECT_GOOGLE_FLAG = "nsdConnectGoogle"
 
     /** How long to wait for Memberstack before wrapping the auth forms. */
     var MEMBERSTACK_READY_TIMEOUT_MS = 8000
@@ -464,13 +467,41 @@ nsd-auth.js is not required, and login.js can stay on the login page.
     }
 
     /**
+     * Remember that this visitor should connect Google after password login.
+     * google-connect.js reads this flag on the dashboard.
+     */
+    function rememberConnectGoogle() {
+        try {
+            if (global.sessionStorage) {
+                global.sessionStorage.setItem(CONNECT_GOOGLE_FLAG, "1")
+            }
+        } catch (error) {
+            // Private mode can block sessionStorage. The login message still shows.
+        }
+    }
+
+    /**
+     * Clear the connect-Google reminder after a successful Google login.
+     */
+    function clearConnectGoogleFlag() {
+        try {
+            if (global.sessionStorage) {
+                global.sessionStorage.removeItem(CONNECT_GOOGLE_FLAG)
+            }
+        } catch (error) {
+            // Ignore storage errors so a successful Google login can still continue.
+        }
+    }
+
+    /**
      * Turn a Google button failure into the page message.
-     * A password account is told to use email and password.
+     * A password account is told to log in with password, then connect Google.
      * @param {*} error
      * @returns {string}
      */
     function googleErrorMessage(error) {
         if (isPasswordAccountGoogleError(error)) {
+            rememberConnectGoogle()
             return PASSWORD_ACCOUNT_GOOGLE_MESSAGE
         }
         return errorMessage(
@@ -520,6 +551,7 @@ nsd-auth.js is not required, and login.js can stay on the login page.
         Promise.resolve(signupPromise)
             .then(function () {
                 googleBusy = false
+                clearConnectGoogleFlag()
                 goToDashboard()
             })
             .catch(function (error) {
